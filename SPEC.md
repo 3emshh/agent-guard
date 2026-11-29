@@ -26,6 +26,7 @@ Eén gedeployed policy-contract kan door veel smart accounts en rules tegelijk g
 - Andere contracten dan het token van de rule.
 - Rules van het type `Default`, `CreateContract` of `CreateContractExternalRef`.
 - De wachttijd wijzigen na installatie. Dat kan alleen via uninstall en daarna opnieuw install.
+- Een eigen vervaldatum. Wil de eigenaar de agent maar tijdelijk laten betalen, dan zet hij `valid_until` op de context rule (een ledger-sequence, NOTES §4). Na die ledger weigert de account elke context onder die rule.
 - Een eigen admin of een upgrade-functie op het policy-contract. Het contract is na deploy onveranderlijk.
 - Mainnet en echte fondsen. Alleen testnet.
 
@@ -191,7 +192,7 @@ Een ontvanger is **actief** als `e.ledger().sequence() >= active_from`. Op ledge
   4. `recipients.len() <= MAX_RECIPIENTS`, anders `TooManyRecipients` (3911).
   5. Geen dubbele `Recipient` in de startlijst, anders `DuplicateRecipient` (3912).
   6. Elke ontvanger krijgt `active_from = e.ledger().sequence()`, en is dus meteen actief.
-  7. Opslaan en TTL zetten. Een lege startlijst is toegestaan.
+  7. Opslaan en TTL zetten. Een lege startlijst is toegestaan. Met een lege lijst wordt elke transfer geweigerd (`RecipientNotAllowed`, 3906). Een toestand "geen lijst = alles mag" bestaat niet.
 - **Event:** `RecipientGuardInstalled`.
 
 #### `uninstall(e, context_rule: ContextRule, smart_account: Address)`
@@ -262,7 +263,12 @@ pub struct RecipientGuardData {
   - Met max 20 ontvangers blijft de entry klein (orde 1-2 KB), ver onder de limiet van 65.536 bytes.
 - `Map` voorkomt dubbele ontvangers vanzelf.
 - **TTL:** bij elke read en write: `extend_ttl(key, TTL_THRESHOLD, TTL_EXTEND_TO)`. Een actieve agent houdt de entry dus levend.
-- **Gearchiveerde entry:** wordt de entry 30 dagen niet gebruikt, dan wordt hij gearchiveerd. `enforce` faalt dan dicht tot de entry hersteld is. Een betaling gaat nooit door zonder een leesbare lijst.
+- **Gearchiveerde entry:** wordt de entry 30 dagen niet gebruikt, dan wordt hij gearchiveerd. Sinds protocol 23 (CAP-0066) geldt dan (NOTES §11, "T37"):
+  - Een gesimuleerde transactie zet de entry in haar restore-lijst. Het netwerk herstelt de entry automatisch, met de oude inhoud, vóórdat `enforce` draait. Daarna werkt `enforce` gewoon op de oude, volledige lijst.
+  - Een transactie zonder restore-lijst faalt met `INVOKE_HOST_FUNCTION_ENTRY_ARCHIVED`. `enforce` draait dan niet en de betaling gaat niet door.
+  - De indiener van de transactie (agent of relayer) betaalt de restore-rent.
+  - Een gearchiveerde entry kan niet opnieuw worden aangemaakt, alleen hersteld. De lijst komt dus nooit leeg of als "niet geïnstalleerd" terug.
+  - `active_from` is een ledger-nummer. Een wachtende ontvanger wordt na herstel actief op dezelfde ledger als zonder archivering.
 - **Rule-ID's** worden door de account niet hergebruikt (`NextId` loopt alleen op, `@v0.8.0:.../smart_account/storage.rs:813-874`). Een nieuwe rule erft dus nooit de lijst van een oude. `uninstall` ruimt toch alles op.
 - Wordt een rule verwijderd en panickt `uninstall` (bijv. `NotInstalled`), dan gaat de account door (`try_uninstall`, NOTES §2). Er blijft dan hooguit een wees-entry achter die vanzelf archiveert.
 
@@ -320,7 +326,7 @@ Elke regel krijgt minstens één test die moet **slagen** en één die moet **fa
 
 | ID | Regel | Moet slagen | Moet falen | Laag |
 |---|---|---|---|---|
-| T01 | Niet-goedgekeurd adres | `transfer` naar actieve `X` | `transfer` naar `Y` (niet op lijst) → 3906 | U + I |
+| T01 | Niet-goedgekeurd adres | `transfer` naar actieve `X`; lijst `[X, Y]`: `transfer` naar `X` én naar `Y` | `transfer` naar `Y` (niet op lijst) → 3906 | U + I |
 | T02 | Actief vóór de wachttijd | `X` toegevoegd op ledger `s`; `transfer` op ledger `s + delay` | `transfer` op ledger `s + delay - 1` → 3907 | U + I |
 | T03 | Muxed adres | Lijst `(X, None)`: naar `X`. Lijst `(X, Some(5))`: naar muxed `(X, 5)` | Lijst `(X, None)`: naar muxed `(X, 5)` → 3906. Lijst `(X, Some(5))`: naar muxed `(X, 6)` → 3906 en naar `X` → 3906 | U (+ I op testnet, zie §7) |
 | T04 | Andere functie | `transfer` op `T` | `approve`, `transfer_from`, `burn` op `T` → 3904 | U + I |
@@ -354,7 +360,7 @@ Elke regel krijgt minstens één test die moet **slagen** en één die moet **fa
 | T22 | Rule-type | Install op `CallContract(T)` | Install op `Default` en `CreateContract` → 3902 | U |
 | T23 | Dubbele install | Eerste install | Tweede install op `(A, R)` → 3901 | U |
 | T24 | Wachttijd | `delay = 1` en `delay = 518_400` | `delay = 0` en `delay = 518_401` → 3910 | U |
-| T25 | Startlijst | Lege lijst; 20 unieke ontvangers; `(X, None)` en `(X, Some(5))` samen | Dubbele `(X, None)` → 3912 | U |
+| T25 | Startlijst | Lege lijst; 20 unieke ontvangers; `(X, None)` en `(X, Some(5))` samen | Dubbele `(X, None)` → 3912; lege lijst: `transfer` naar elk adres → 3906 | U |
 | T26 | Startlijst meteen actief | `transfer` naar startontvanger op de install-ledger | — (falende kant gedekt door T02) | U |
 | T27 | Auth bij install | Install met auth van `A` | Install zonder auth van `A` → authfout | U |
 
@@ -376,15 +382,25 @@ Elke regel krijgt minstens één test die moet **slagen** en één die moet **fa
 |---|---|---|---|---|
 | T35 | Status over tijd | `get_recipient_status`: `NotListed` → `Pending(n)` → `Active` (op ledger `n`); `get_recipients` en `get_delay_ledgers` kloppen | Leesfuncties op niet-geïnstalleerde `(A, R)` → 3900 | U |
 | T36 | Events | install, uninstall, add en remove geven elk precies hun event, met de juiste topics en data (bij remove inclusief `previous_status`) | `enforce` geeft geen eigen event; een falende call geeft geen event | U |
-| T37 | TTL | Na `enforce` en na elke beheercall is de TTL ≥ `TTL_THRESHOLD` | Entry verlopen (ledger voorbij de TTL zonder gebruik) → `enforce` faalt, betaling gaat niet door | U |
+| T37 | TTL | Na een **geslaagde** `enforce` en na elke geslaagde beheercall is de TTL ≥ `TTL_THRESHOLD`. Een mislukte call wordt volledig teruggedraaid, dus daar wordt de TTL niet gecontroleerd. Entry verlopen (ledger voorbij de TTL zonder gebruik): de lijst leest met de oude inhoud, `transfer` naar `X` slaagt, `get_delay_ledgers` klopt | Entry verlopen: nooit `NotInstalled` en nooit een lege lijst; `transfer` naar `Y` (niet op lijst) → 3906 | U |
 | T38 | Uninstall laat anderen ongemoeid | Na uninstall van `(A, R1)` werken `(A, R2)` en `(B, R1)` gewoon | — (falende kant gedekt door T12) | U |
+
+**Over T37.** De SDK-28-testhost archiveert niet. Na de TTL leest een contract de oude waarde (probe van 2026-11-29, NOTES §11 B11). Dat lijkt op het netwerk na automatisch herstel. Het netwerkgeval zonder restore-lijst (`INVOKE_HOST_FUNCTION_ENTRY_ARCHIVED`, §4) is niet als unittest te dekken; dat hoort bij een testnet-test.
+
+### 6.6 Combinaties met de account
+
+| ID | Regel | Moet slagen | Moet falen | Laag |
+|---|---|---|---|---|
+| T39 | Meerdere contexts in één auth-entry | Twee transfers naar actieve `X` in één entry | `[transfer X, transfer Y]` met `Y` niet op de lijst → hele auth geweigerd; `[transfer X, call op ander contract]` → hele auth geweigerd | I |
+| T40 | Rule verlopen (`valid_until`) | Transfer op ledger `valid_until` | Transfer op `valid_until + 1` → `UnvalidatedContext` van de account | I |
+| T41 | Samen met `spending_limit` op dezelfde rule | `add_recipient` en `remove_recipient` laten de history van `spending_limit` ongemoeid; transfer onder de limiet naar actieve ontvanger slaagt | Transfer boven de limiet naar actieve ontvanger → `SpendingLimitExceeded` (3221); transfer onder de limiet naar `Y` (niet op lijst) → 3906 | I |
 
 ---
 
 ## 7. Open vragen
 
 1. **Muxed contract-adressen (CAP-84) onder SDK 28.** Testnet draait protocol 30. Volgens de SDK-28-doc bestaan muxed contract-adressen niet. Werkt `MuxedAddress::try_from_val` + `.address()` / `.id()` op een `W…`-ontvanger? Zo niet, dan faalt `enforce` dicht met 3904. Dat is veilig, maar zo'n betaling is dan onmogelijk. Testen op testnet vóór v0.1 af is (NOTES open vragen 2, 3, 4).
-2. **Integratie-harness.** Zelf bouwen voor T07, T08 en de I-kant van T01-T05. Overstappen op de `testutils` uit OZ#998 zodra die in een release zit.
+2. **Integratie-harness.** Zelf bouwen voor T07, T08, T39-T41 en de I-kant van T01-T05. Overstappen op de `testutils` uit OZ#998 zodra die in een release zit.
 3. **Event bij elke betaling?** Nu niet, want het token geeft al een event. Heroverwegen als monitoring per rule nodig blijkt.
 4. **Wachttijd wijzigbaar maken (v0.2?).** Verlengen kan meteen. Verkorten moet zelf de oude wachttijd volgen, anders kan een per ongeluk getekende verkorting de bescherming omzeilen.
 5. **Geen plafond in v0.1.** Een gestolen agentsleutel kan het hele saldo naar één actieve ontvanger sturen. Advies in de README: combineer met `spending_limit`. Voor het plafond in v0.3 geldt de kanttekening van OZ#908 (NOTES open vraag 2b).

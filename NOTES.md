@@ -287,6 +287,194 @@ Gezocht met `gh search issues` en `gh search prs` op allowlist, whitelist, recip
 
 ---
 
+## 11. Vergelijking Crossmint
+
+Extra controle van 2026-11-29: SPEC.md naast de Token Transfer Policy van Crossmint gelegd, om randgevallen te vinden die wij gemist hebben. We kopiëren geen code (Apache 2.0); we leren alleen van de aanpak. De voorstellen S1-S4 en E1-E5 zijn op 2026-11-29 doorgevoerd in SPEC.md (zie "Status van de voorstellen").
+
+### Bron en notatie
+
+- Referentie-clone: `C:\Users\beldi\Desktop\Belvi\APPS\_referentie\stellar-smart-account` (buiten deze repo), gecloned op 2026-11-29.
+- Commit `de19a4543b3fe58952f634217a226ffd590709dd` (2026-11-17, "ci(release): limit GITHUB_TOKEN to contents: write (#140)"), branch `main`.
+- **`cm:pad:regel`** = `contracts/smart-account/src/pad` in die clone. **`cmi:pad:regel`** = `contracts/smart-account-interfaces/src/pad`.
+- **`cmt:regel`** = `cm:tests/token_transfer_policy_test.rs:regel`.
+- **Halborn §x** = het auditrapport `security/reviews/Stellar_Smart_Account_Nov_2026.pdf`. Ondanks de bestandsnaam is het een Halborn-audit van 2026-03-25 tot 2026-04-01, laatst bijgewerkt 2026-04-24. Uitkomst: 0 critical, 0 high, 1 medium, 2 low, 6 informational. Alles is opgelost.
+- Crossmint gebruikt `soroban-sdk = "27.0.0"` (workspace-`Cargo.toml`). Wij gebruiken 28.0.0.
+- **`sdk28:pad:regel`** = `~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/soroban-sdk-28.0.0/src/pad`.
+
+### Hoe hun policy aan het account hangt
+
+Het model verschilt fundamenteel van OZ. Dat bepaalt welke vergelijkingen zinvol zijn.
+
+- De policy is **geen apart contract**. Het is een struct die in de account-code zelf zit: `SignerPolicy::TokenTransferPolicy(TokenTransferPolicy)` (`cmi:auth/types.rs:60-63`).
+- De policy hangt aan een **signer**, niet aan een rule: `SignerRole::Standard(Option<Vec<SignerPolicy>>, u64 /*expiry*/)` (`cmi:auth/types.rs:49-54`).
+- Velden (`cmi:auth/types.rs:11-27`): `policy_id`, `token`, `limit: Option<i128>`, `reset_window_secs: u64`, `allowed_recipients: Option<Vec<Address>>`, `expiration: u64` (Unix-tijd, 0 = nooit).
+- `Authorizer::check` verifieert eerst alle handtekeningen. Daarna is het genoeg dat **één** signer alle contexts autoriseert (`cm:auth/core/authorizer.rs:17-80`).
+- Een Standard-signer mag nooit een context op het account zelf autoriseren (`needs_admin_approval`, `cm:auth/permissions.rs:76-93`). Dat is hun tegenhanger van onze §2 ("Waarom de agent de beheerfuncties niet kan aanroepen").
+- Heeft een signer meerdere policies, dan is het **OF**: de eerste policy die ja zegt, beslist (`cm:auth/permissions.rs:99-106`). Bij OZ is het **EN**: alle policies van de rule moeten slagen (NOTES §4, mod:62).
+- De policy krijgt **alle** contexts van de auth-entry tegelijk, en moet ze allemaal goedkeuren (`cm:auth/policy/token_transfer.rs:28-82`). Bij OZ krijgt `enforce` één context per keer.
+- De allowlist wordt gewijzigd via `update_signer` door een admin. Dat gaat **meteen** in (`cm:account.rs:182-212`).
+
+### Wat hun `TokenTransferPolicy` controleert
+
+Bron: `cm:auth/policy/token_transfer.rs`.
+
+| Controle | Crossmint | recipient-guard (SPEC §3.4) |
+|---|---|---|
+| Contexttype | Alleen `Context::Contract`, anders weigeren (r.75-77) | Zelfde (controle 5) |
+| Contract | `contract == policy.token` (r.44-46) | Zelfde (controle 5) |
+| Functie | `fn_name == "transfer"` (r.47-49) | Zelfde (controle 6) |
+| Aantal args | `args.len() == 3` (r.50-52) | Zelfde (controle 7) |
+| `from` (`args[0]`) | **Niet gelezen** | Moet `smart_account` zijn (controle 8) |
+| Ontvanger (`args[1]`) | `Address::try_from_val`, daarna lineair zoeken in `Vec<Address>` (r.55-63) | `MuxedAddress::try_from_val`, exacte match op `(address, id)` (§3.3) |
+| Geen allowlist | `None` = **elke ontvanger toegestaan** (`cmi:auth/types.rs:23`) | Er is altijd een lijst; leeg = alles geweigerd |
+| Bedrag | `< 0` geweigerd, `0` toegestaan (r.66-69) | `<= 0` geweigerd (controle 10) |
+| Plafond | `limit` per venster, `reset_window_secs` op timestamp (r.86-127) | Geen; combineren met OZ `spending_limit` |
+| Vervaldatum | `expiration` op timestamp, `>` dus op de grens nog geldig (r.149) | Geen eigen vervaldatum |
+| Wachttijd nieuwe ontvanger | Geen | `delay_ledgers` |
+| Lengte allowlist | Geen maximum, geen controle op dubbele adressen | Max 20, `Map` (geen dubbelen) |
+
+### Bevindingen
+
+Per bevinding: bron, en wat het voor ons betekent. **S** = voorstel voor SPEC.md, **T** = voorstel voor extra of aangepaste test, **P** = punt voor de pitch, **–** = geen actie.
+
+#### B1. Muxed ontvanger: zij weigeren elke muxed betaling [P]
+
+- Crossmint leest `to` met `Address::try_from_val` (`cm:auth/policy/token_transfer.rs:56`).
+- Die conversie accepteert alleen een `AddressObject` (`sdk28:address.rs:110-118`). Een muxed adres komt binnen als `MuxedAddressObject` en faalt dus. De policy weigert dan (r.60-62).
+- `MuxedAddress::try_from_val` accepteert beide tags (`sdk28:muxed_address.rs:138-152`). Dat gebruiken wij (SPEC §3.3).
+- Gevolg bij Crossmint: veilig (fail-closed), maar een agent kan nooit naar een beursadres met een sub-nummer betalen. Ze maken ook geen onderscheid per sub-nummer.
+- Hun tests gebruiken nooit een muxed adres (grep `muxed` in de clone: alleen een script dat een classic transactie bouwt, `scripts/upgrade-wallet/src/main.rs:43`).
+- Voor ons: bevestigt §3.3. Geen SPEC-wijziging.
+- **Kanttekening voor de pitch:** of een muxed `to` echt als `MuxedAddressObject` in `__check_auth` aankomt, is nog niet geverifieerd (NOTES open vraag 4). Pas claimen na de testnet-test uit SPEC §7.1.
+
+#### B2. `from` wordt bij hen niet gecontroleerd [P, klein]
+
+- `args[0]` wordt nergens gelezen (`cm:auth/policy/token_transfer.rs:35-79`). Hun testhelper zet `from` op een willekeurig adres en de tests slagen (`cmt:30-36`).
+- Het praktische risico is klein. Een SAC vraagt alleen `from.require_auth()`. Een transfer met een andere `from` komt dus normaal niet in de auth-boom van het account. De policy hangt ook vast aan één token.
+- Wij hebben controle 8 als extra laag (SPEC §3.4). In de pitch hooguit als "defense in depth" noemen, niet als lek bij Crossmint.
+
+#### B3. Geen allowlist betekent bij hen "alles mag" [P]
+
+- `allowed_recipients: None` = elke ontvanger (`cmi:auth/types.rs:23`, `cmt:390`). `Some([])` = niemand (`cmt:405`).
+- Een vergeten veld geeft dus een open signer. Bij recipient-guard bestaat die toestand niet: zonder installatie `NotInstalled`, met een lege lijst altijd 3906.
+- Voor ons: een expliciete test dat een lege lijst alles weigert ontbreekt nog. Zie T-voorstel E1.
+
+#### B4. Nieuwe ontvanger is bij hen meteen actief [P]
+
+- `update_signer` schrijft de nieuwe policy direct weg (`cm:account.rs:182-212`). Er is geen wachttijd en geen annuleervenster.
+- Een admin die via phishing een toevoeging tekent, geeft de aanvaller dus meteen een actieve ontvanger. Dat is precies het geval dat onze `delay_ledgers` afdekt (SPEC §2, "Waar de wachttijd tegen beschermt").
+- Eerlijk blijven: onze wachttijd beschermt ook alleen het `add_recipient`-pad, niet uninstall plus install (SPEC §2).
+
+#### B5. Allowlist en plafond zitten bij hen in één struct [P]
+
+- Halborn §7.2 (Low): een wijziging van `allowed_recipients` zette de uitgaventeller terug op 0, omdat de hele policy werd vervangen.
+- Opgelost door policies te vergelijken op `policy_id` in plaats van op de volledige struct (`cm:account.rs:451-519`). Getest in `cmt:871`.
+- Bij ons zijn allowlist en plafond **aparte policies** op dezelfde rule (recipient-guard + OZ `spending_limit`). `add_recipient` raakt de opslag van `spending_limit` niet. Die koppeling kan dus niet ontstaan.
+- Om dat in de pitch te mogen zeggen, hoort er een integratietest bij. Zie E4.
+
+#### B6. OF- tegenover EN-semantiek bij meerdere policies [P]
+
+- Bij Crossmint autoriseert de eerste policy die ja zegt (`cm:auth/permissions.rs:99-106`). Een extra externe allowlist naast de ingebouwde `TokenTransferPolicy` zou het dus **ruimer** maken, niet strenger.
+- Bij OZ moeten alle policies van een rule slagen (NOTES §4). recipient-guard + `spending_limit` + `simple_threshold` stapelen dus als EN.
+- Voor ons: geen wijziging. E4 bewijst de EN-combinatie.
+
+#### B7. Vervaldatum [S]
+
+- Crossmint heeft `expiration` op de policy (`cm:auth/policy/token_transfer.rs:149`) en een vervaldatum op de signer (`cm:auth/permissions.rs:88-90`). Getest in `cmt:260` en `cmt:283`.
+- Wij hebben geen eigen vervaldatum. OZ heeft `valid_until` op de context rule, in ledgers (NOTES §4, st:321-325). Dat dekt hetzelfde af voor de hele agent-rule.
+- Voorstel S3: in SPEC §1 expliciet maken dat een vervaldatum via `valid_until` van de rule loopt. Optioneel een integratietest (E3).
+
+#### B8. Meerdere contexts in één auth-entry [T]
+
+- Crossmint telt alle transfers in één entry op (`cmt:179`) en weigert een entry waarin één context niet past (`cmt:335`).
+- Bij OZ wordt elke context apart gevalideerd, met een eigen gekozen rule (NOTES §4, st:629-689). Toch is het een randgeval dat wij nergens testen: een agent stopt een goede en een foute transfer in één transactie.
+- Voorstel E2 (laag I).
+
+#### B9. Bedrag 0 [–]
+
+- Crossmint staat 0 toe (`cm:auth/policy/token_transfer.rs:67`, `cmt:119`). OZ `spending_limit` ook (NOTES §3).
+- Wij weigeren 0 met 3905 (T06). Strenger en goedkoop. Geen wijziging.
+
+#### B10. TTL bij een geweigerde controle [T, verduidelijking]
+
+- `cmt:937` test dat een **geweigerde** controle toch de TTL van de teller verlengt. Die test roept `is_authorized` direct aan. Op het netwerk wordt een mislukte `__check_auth` volledig teruggedraaid, inclusief `extend_ttl`. De test zegt dus alleen iets als een andere policy de auth daarna toch goedkeurt (OF-semantiek, B6).
+- Bij ons panickt `enforce` bij weigering. Alles wordt dan teruggedraaid.
+- Voorstel E5: in T37 vastleggen dat we de TTL alleen op het succespad controleren.
+
+#### B11. Gearchiveerde entry leest nooit als "leeg" [S + T]
+
+- `cmt:1055` laat de TTL van de teller verlopen en eist dat de volgende uitgave faalt. Het commentaar zegt: op het netwerk herstelt protocol 23 de entry automatisch met de oude waarde; de SDK-testhost breekt de toegang af.
+- Hun doc-comment zegt hetzelfde (`cmi:auth/types.rs:20-21`). Halborn §7.5 ook ("do not constitute a security vulnerability on networks running Protocol 23 (CAP-0066)").
+- **Correctie (2026-11-29): de testhost breekt de toegang níet af, in elk geval niet in SDK 28.**
+  - Eigen probe (tijdelijke test, daarna verwijderd): een contract schrijft een persistent entry met TTL 100. Daarna gaat de ledger 10.000 verder en leest een nieuwe aanroep de entry. Resultaat: `Ok(Ok(Some(7)))`, de oude waarde, zonder panic.
+  - Dat klopt met de TODO in onze eerste versie van T37 (stap 4a).
+  - Hun test slaagt om een andere reden: de teller staat al op de limiet. De oude waarde (1000) plus 1000 is meer dan 1000, dus ook een gelezen entry geeft een weigering. De test bewijst dus niet dat de host afbreekt. Crossmint draait op SDK 27; dat hebben we niet nagekeken.
+- Voor ons: de SDK-28-testhost gedraagt zich als het netwerk na automatisch herstel. T37 test daarom dat de lijst met de oude inhoud terugkomt, niet dat `enforce` faalt. Zie de volgende sectie en S1/S2.
+
+#### B12. Plugins bij een technische fout overgeslagen [–]
+
+- Panickt een plugin in `on_auth` door een technische fout, dan logt Crossmint dat en gaat door (`cm:auth/core/authorizer.rs:112-120`). Dat was hun oplossing voor Halborn §7.1 (Medium, een kapotte plugin blokkeerde het hele account).
+- Hun `ExternalPolicy` faalt wel dicht (`cm:auth/policy/external.rs:22-38`).
+- Niet relevant voor recipient-guard: OZ roept `enforce` aan zonder `try_` (NOTES §4, st:676-686), dus een panic weigert altijd. Geen actie.
+
+### T37: gearchiveerde persistent entries sinds protocol 23
+
+Bronnen:
+- Stellar-docs, "State Archival": https://developers.stellar.org/docs/learn/fundamentals/contract-development/storage/state-archival
+- CAP-0066 (status Final, protocol 23): https://github.com/stellar/stellar-protocol/blob/master/core/cap-0066.md
+
+Wat er gebeurt:
+1. Archived persistent en instance entries "can be automatically restored before a host function runs". Voorwaarde: ze staan in de restore-lijst van de transactie. Die lijst wordt "usually populated during transaction simulation" (docs).
+2. In CAP-0066: "any archived state is automatically restored prior to host function invocation". De keys staan in `archivedSorobanEntries` (indexen in de readWrite-footprint). Een archived key mag niet in de readOnly-footprint staan.
+3. Zonder die vermelding faalt de transactie met `INVOKE_HOST_FUNCTION_ENTRY_ARCHIVED` (CAP-0066). De docs: zonder simulatie "automatic restoration will not occur and the transaction will fail".
+4. Een archived entry "can never be re-created. They must instead be restored" (docs). Hij komt dus terug met de oude inhoud. CAP-0066 noemt in de restore-meta "the complete LedgerEntry of the restored entry". Geen van beide zegt letterlijk "prior value", maar het volgt hieruit. Na herstel krijgt de entry een minimale TTL ("minimum required ttl following restore", CAP-0066).
+5. Fees: "normal rent and fees still apply" (docs). Rent wordt berekend op de eindtoestand na de aanroep (CAP-0066). De docs noemen geen betaler. Wel: met `RestoreFootprintOp` kan een ontwikkelaar zelf betalen "as opposed to their users". Standaard betaalt dus de indiener van de transactie: bij ons de agent of de relayer.
+6. Temporary entries worden bij TTL 0 wel definitief verwijderd (docs). Wij gebruiken persistent, dus dat geldt niet.
+
+Gevolg voor recipient-guard:
+- SPEC §4 zegt nu: "`enforce` faalt dan dicht tot de entry hersteld is." Op testnet (protocol 30) klopt dat alleen voor een transactie zonder restore-lijst. Een gesimuleerde transactie herstelt de entry automatisch in dezelfde transactie. Daarna draait `enforce` op de **oude, complete lijst** en gaat de betaling gewoon door.
+- Dat is veilig. De lijst komt nooit leeg of "niet geïnstalleerd" terug. Een tweede `install` op dezelfde key kan niet, want de entry kan niet opnieuw worden aangemaakt.
+- Een wachtende ontvanger blijft goed werken. `active_from` is een ledger-nummer en loopt door tijdens archivering.
+- Kosten: de eerste betaling na archivering betaalt extra restore-rent.
+- De SDK-28-testhost archiveert niet. Na de TTL leest een contract gewoon de oude waarde (B11). "Faalt dicht" is dus alleen op het netwerk te zien, bij een transactie zonder restore-lijst. Dat hoort bij een testnet-test, niet bij een unittest.
+
+### Pitch-punten
+
+Drie verschillen met Crossmint die we hard kunnen maken:
+
+1. **Wachttijd voor nieuwe ontvangers.** Bij Crossmint is een toegevoegde ontvanger meteen actief (`cm:account.rs:182-212`). Bij recipient-guard pas na `delay_ledgers`, met een `RecipientAdded`-event en een annuleervenster (SPEC §2, T02, T14). Eerlijk erbij zeggen: de wachttijd geldt alleen voor `add_recipient`, niet voor uninstall plus install (SPEC §2).
+2. **Geen "alles mag"-toestand.** Bij Crossmint betekent `allowed_recipients: None` dat elke ontvanger mag (`cmi:auth/types.rs:23`). Bij recipient-guard is er altijd een lijst; een lege lijst weigert alles (SPEC §3.4 `install` stap 7, T25).
+3. **Allowlist en plafond zijn aparte policies.** Bij Crossmint zitten ze in één struct; een lijstwijziging zette de uitgaventeller terug op 0 (Halborn §7.2, opgelost). Bij ons staan recipient-guard en `spending_limit` als aparte policies op één rule, en OZ eist dat ze allebei slagen. Hard te maken zodra T41 groen is.
+
+**Muxed adressen:** niet claimen tot de testnet-test uit SPEC §7.1 groen is. Op papier weigert Crossmint elke muxed ontvanger (B1), maar we hebben nog niet geverifieerd hoe een muxed `to` in `__check_auth` aankomt.
+
+### Status van de voorstellen
+
+Doorgevoerd op 2026-11-29: S1 (§4), S2 (T37), S3 (§1), S4 (§3.4). E1 in T01 en T25, E2-E4 als T39-T41 (nieuwe §6.6, laag I), E5 in T37. S2 wijkt af van het oorspronkelijke voorstel hieronder, door de correctie in B11.
+
+### Voorstellen voor SPEC.md (oorspronkelijk)
+
+| # | Plek | Voorstel | Bron |
+|---|---|---|---|
+| S1 | §4, "Gearchiveerde entry" | Herschrijven: op protocol ≥ 23 herstelt een gesimuleerde transactie de entry automatisch met de oude inhoud, waarna `enforce` normaal draait. Zonder restore-lijst faalt de transactie met `INVOKE_HOST_FUNCTION_ENTRY_ARCHIVED`. De indiener betaalt de restore-rent. De lijst kan nooit als leeg of niet-geïnstalleerd terugkomen. | B11, sectie T37 |
+| S2 | §6.5, T37 | Falende kant herformuleren: "In de testhost breekt toegang tot een verlopen entry af; `enforce` geeft nooit `NotInstalled` en nooit een lege lijst." Plus een regel dat het netwerkgedrag (automatisch herstel) niet in een unit-test te dekken is. **Doorgevoerd in aangepaste vorm:** de testhost breekt niet af (B11). T37 test nu dat de lijst met de oude inhoud terugkomt. Alleen het geval zonder restore-lijst is niet als unittest te dekken. | B11 |
+| S3 | §1 "Buiten scope" of §2 | Vermelden: geen eigen vervaldatum; gebruik `valid_until` van de context rule (ledger-sequence) om de agent-rule te laten verlopen. | B7 |
+| S4 | §3.4, `install` stap 7 | Toevoegen: "Met een lege startlijst wordt elke transfer geweigerd (3906)." Zo is expliciet dat er geen "geen lijst = alles mag" bestaat, anders dan bij Crossmint. | B3 |
+
+### Voorstellen voor tests (oorspronkelijk)
+
+| # | Test | Moet slagen | Moet falen | Laag | Bron |
+|---|---|---|---|---|---|
+| E1 | T25 en T01 uitbreiden | Lijst `[X, Y]`: transfer naar `X` én naar `Y` slaagt | Lege startlijst: transfer naar willekeurig adres → 3906 | U | B3, `cmt:405`, `cmt:422` |
+| E2 | Nieuw: meerdere contexts in één auth-entry | Twee transfers naar actieve `X` in één entry | `[transfer X, transfer Y]` met `Y` niet op de lijst → hele auth geweigerd; `[transfer X, call op ander contract]` → geweigerd | I | B8, `cmt:179`, `cmt:335` |
+| E3 | Nieuw (optioneel): rule verlopen | Transfer op ledger `valid_until` | Transfer op `valid_until + 1` → `UnvalidatedContext` van de account | I | B7, `cmt:260` |
+| E4 | Nieuw: samen met `spending_limit` | `add_recipient` en `remove_recipient` laten de history van `spending_limit` ongemoeid; transfer onder de limiet naar actieve ontvanger slaagt | Transfer boven de limiet naar actieve ontvanger → fout van `spending_limit` (3221) | I | B5, B6, Halborn §7.2 |
+| E5 | T37 verduidelijken | TTL-controle alleen na een geslaagde `enforce` of beheercall | Zie S2 | U | B10, `cmt:937` |
+
+Geen test van Crossmint toont een controle die recipient-guard in `enforce` mist. Hun extra functies (plafond, reset-venster, vervaldatum) staan bij ons bewust buiten v0.1 of lopen via OZ (`spending_limit`, `valid_until`).
+
+---
+
 ## Beslissingen
 
 ### 2026-11-29: soroban-sdk 28 en stellar-accounts 0.8.0

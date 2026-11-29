@@ -92,6 +92,16 @@ fn t25_empty_list_allowed() {
 }
 
 #[test]
+fn t25_empty_list_rejects_every_transfer() {
+    let s = setup();
+    s.install(RULE, &[]);
+    let plain_to = Address::generate(&s.env);
+    assert_contract_err(s.try_enforce(RULE, &s.transfer(&plain_to, 10)), E::RecipientNotAllowed);
+    let muxed_to = muxed(&account_address(&s.env), 5);
+    assert_contract_err(s.try_enforce(RULE, &s.transfer(muxed_to, 10)), E::RecipientNotAllowed);
+}
+
+#[test]
 fn t25_max_unique_recipients_allowed() {
     let s = setup();
     let list = recipients(&s.env, MAX_RECIPIENTS);

@@ -24,6 +24,16 @@ fn t01_listed_recipient_allowed() {
 }
 
 #[test]
+fn t01_every_listed_recipient_allowed() {
+    let s = setup();
+    let x = Address::generate(&s.env);
+    let y = Address::generate(&s.env);
+    s.install(RULE, &[plain(&x), plain(&y)]);
+    s.enforce(RULE, &s.transfer(&x, 10));
+    s.enforce(RULE, &s.transfer(&y, 10));
+}
+
+#[test]
 fn t01_unlisted_recipient_rejected() {
     let s = setup();
     let x = Address::generate(&s.env);

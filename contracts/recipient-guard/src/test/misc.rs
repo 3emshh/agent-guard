@@ -135,6 +135,7 @@ fn ttl(s: &Setup) -> u32 {
     s.env.as_contract(&s.policy, || s.env.storage().persistent().get_ttl(&key))
 }
 
+// Only successful calls are checked: a failing call is rolled back, TTL bump included.
 #[test]
 fn t37_ttl_extended_by_enforce_and_management() {
     let s = setup();
@@ -159,23 +160,24 @@ fn t37_ttl_extended_by_enforce_and_management() {
 }
 
 #[test]
-fn t37_expired_entry_fails_closed() {
+fn t37_expired_entry_keeps_list() {
     let s = setup();
     let x = Address::generate(&s.env);
+    let y = Address::generate(&s.env);
     s.install(RULE, &[plain(&x)]);
     s.enforce(RULE, &s.transfer(&x, 10));
 
-    // Past live_until without any use: the entry is archived.
+    // Past live_until without any use. The SDK 28 test env does not archive: it
+    // returns the old value, like the network after automatic restore (SPEC §4).
     s.set_ledger(START + TTL_EXTEND_TO + 1);
-    let res = s.try_enforce(RULE, &s.transfer(&x, 10));
-    // TODO(4b): this expectation probably cannot hold. Observed in step 4a with
-    // a raw persistent entry in the SDK 28 test env: after set_sequence_number
-    // past live_until, `get` still returned `Some(value)` and `has` returned
-    // true, without a panic. The test env does not archive entries. On the
-    // network, protocol 23+ restores archived persistent entries automatically
-    // when they are in the footprint. Decide in 4b whether SPEC §4 ("fails
-    // closed") is wrong and how this rule is tested (here, or on testnet).
-    assert!(res.is_err(), "archived entry must fail closed, got {res:?}");
+
+    let mut expected = Map::new(&s.env);
+    expected.set(plain(&x), START);
+    assert_eq!(s.client.get_recipients(&s.account, &RULE), expected);
+    assert_eq!(s.client.get_delay_ledgers(&s.account, &RULE), DELAY);
+    s.enforce(RULE, &s.transfer(&x, 10));
+    // Never reads as empty or not installed.
+    assert_contract_err(s.try_enforce(RULE, &s.transfer(&y, 10)), E::RecipientNotAllowed);
 }
 
 // ---------- T38: uninstall leaves others intact ----------
