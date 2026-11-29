@@ -1,0 +1,17 @@
+# Rust's output directory
+target/
+
+# Local Stellar/Soroban settings and identities
+.soroban/
+.stellar/
+
+# Secrets
+.env
+.env.*
+.dev.vars
+config.js
+*.key
+*.pem
+
+# JS tooling
+node_modules/
