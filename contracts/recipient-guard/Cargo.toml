@@ -10,6 +10,7 @@ doctest = false
 
 [dependencies]
 soroban-sdk = { workspace = true }
+stellar-accounts = "=0.8.0"
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }

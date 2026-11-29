@@ -22,5 +22,5 @@ Layout, build-, test- en deploydetails: zie [AGENTS.md](AGENTS.md). Spreekt AGEN
 - Nooit tests verzwakken om ze te laten slagen.
 
 ## Open punten
-- Het template gebruikt `soroban-sdk` 29; OpenZeppelin `stellar-accounts` gebruikt mogelijk `soroban-sdk` 28.
-  Controleren in de volgende sessie, voordat we `stellar-accounts` toevoegen. Versie tot dan niet wijzigen.
+- `soroban-sdk = "=28.0.0"` (workspace) en `stellar-accounts = "=0.8.0"` (recipient-guard) zijn gepind.
+  Pas upgraden als OpenZeppelin een `stellar-accounts`-versie voor SDK 30 uitbrengt (zie OZ#995). Reden: NOTES.md, "Beslissingen".
