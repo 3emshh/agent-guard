@@ -15,3 +15,6 @@ config.js
 
 # JS tooling
 node_modules/
+
+# Soroban test snapshots: ignored for now; decide in step 4b whether they go into git
+contracts/*/test_snapshots/
