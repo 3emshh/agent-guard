@@ -1,0 +1,391 @@
+# SPEC: recipient-guard v0.1
+
+Status: concept, 2026-11-29. Nog geen code en geen tests.
+Basis: `stellar-accounts = "=0.8.0"`, `soroban-sdk = "=28.0.0"` (zie NOTES.md, "Beslissingen").
+Verwijzingen als `st:327-352` en `@v0.8.0:...` volgen de notatie uit NOTES.md.
+
+---
+
+## 1. Doel en buiten scope
+
+### Doel
+
+`recipient-guard` is een policy-contract voor OpenZeppelin smart accounts op Stellar. Het implementeert de `Policy`-trait uit stellar-accounts 0.8.0.
+
+De policy hangt aan een context rule van het type `CallContract(token)`. Onder die rule tekent een AI-agent. De agent mag met die rule maar één ding: `transfer` aanroepen op dat token, naar een ontvanger die op de allowlist van die rule staat.
+
+Een ontvanger die de eigenaar later toevoegt, wordt pas actief na een wachttijd (`delay_ledgers`). In die tijd kan de eigenaar een kwaadaardige of per ongeluk getekende toevoeging weer verwijderen.
+
+Eén gedeployed policy-contract kan door veel smart accounts en rules tegelijk gebruikt worden. Alle opslag is per `(smart_account, context_rule_id)` gescheiden.
+
+### Buiten scope voor v0.1
+
+- Pauzeknop (v0.2).
+- Plafond per ontvanger of per periode (v0.3). Voor een bedraglimiet nu: combineer met OZ `spending_limit` op dezelfde rule.
+- Andere tokenfuncties dan `transfer`: `approve`, `transfer_from`, `burn` en alle andere worden geweigerd.
+- Andere contracten dan het token van de rule.
+- Rules van het type `Default`, `CreateContract` of `CreateContractExternalRef`.
+- De wachttijd wijzigen na installatie. Dat kan alleen via uninstall en daarna opnieuw install.
+- Een eigen admin of een upgrade-functie op het policy-contract. Het contract is na deploy onveranderlijk.
+- Mainnet en echte fondsen. Alleen testnet.
+
+---
+
+## 2. Dreigingsmodel
+
+### Rollen
+
+| Rol | Wat | Mag |
+|---|---|---|
+| Eigenaar | Signer(s) in een admin-rule van de smart account (bijv. `Default` of `CallContract(policy)`) | Policy installeren en verwijderen, ontvangers toevoegen en verwijderen |
+| Agent | Signer die **alleen** in de `CallContract(token)`-rule met recipient-guard zit | `transfer` van het token naar een actieve ontvanger |
+| Iedereen | Elk adres | Lijst, status en wachttijd opvragen (alleen lezen) |
+
+### Wat de policy afdwingt bij elke agent-betaling
+
+1. Er is minstens één geauthenticeerde signer (zie hieronder, OZ#975).
+2. De call is `transfer` op precies het token van de rule.
+3. `from` is de smart account zelf.
+4. Het bedrag is groter dan 0.
+5. De ontvanger staat **exact** op de lijst (adres én sub-nummer, zie §3.3) en de wachttijd is voorbij.
+
+### Gestolen agentsleutel of prompt injection
+
+De aanvaller kan precies doen wat de agent mag. Meer niet.
+
+- **Wel mogelijk:** het token naar een **actieve** ontvanger sturen, met elk bedrag tot het volledige saldo. v0.1 heeft geen plafond. Wil de eigenaar dat beperken, dan moet `spending_limit` op dezelfde rule (max 5 policies per rule, dus dat past).
+- **Niet mogelijk:**
+  - Naar een adres buiten de lijst betalen, of naar een wachtende ontvanger.
+  - Naar een goedgekeurd beursadres betalen met een ander sub-nummer (muxed id). Dat zou anders geld op de beursrekening van de aanvaller zetten.
+  - Een ander token of een andere functie gebruiken (`approve`, `transfer_from`, `burn`).
+  - Zelf een ontvanger toevoegen, de wachttijd overslaan of de policy verwijderen.
+
+### Waarom de agent de beheerfuncties niet kan aanroepen
+
+Elke beheerfunctie (`add_recipient`, `remove_recipient`) begint met `smart_account.require_auth()`. Daardoor moet de smart account de call autoriseren via `__check_auth`. De context die de account dan ziet, is `Contract { contract: <policy-adres>, fn_name: "add_recipient", ... }`.
+
+De agent moet per context zelf een rule kiezen (`AuthPayload.context_rule_ids`, st:629-689). Er zijn twee mogelijkheden, en beide falen:
+
+1. **De agent kiest de token-rule.** Die rule heeft type `CallContract(token)`. Dat type matcht alleen contexts op het token-adres, niet op het policy-adres. De account weigert de context (st:327-352).
+2. **De agent kiest een andere rule** (bijv. de admin-rule). De agentsleutel zit niet in die rule. Elke signer in `AuthPayload` moet bij een gekozen rule horen, anders `UnauthorizedSigner` (3016, st:665-674).
+
+Hetzelfde geldt voor calls op de smart account zelf, zoals `add_context_rule`, `add_policy` of `remove_policy`. Die contexts staan op het account-adres en matchen de token-rule ook niet.
+
+Als tweede laag laat `enforce` alleen `transfer` op het token door. Zelfs als een context de token-rule zou bereiken, kan dat nooit een beheercall zijn.
+
+**Voorwaarde:** dit klopt alleen als de agentsleutel in **geen enkele andere rule** van de account zit, ook niet in een `Default`-rule. De policy kan dat niet zelf controleren, dus de integrator moet het garanderen (NOTES "Gevolgen" #8).
+
+### Waar de wachttijd tegen beschermt, en waar niet
+
+De wachttijd beschermt **alleen het `add_recipient`-pad**. Elke andere manier om de lijst te veranderen werkt meteen.
+
+- **Wel:** een eigenaar die per ongeluk een toevoeging tekent. Bijvoorbeeld door phishing, een gehackte frontend, of een agent (via prompt injection) die de eigenaar vraagt "keur dit adres even goed". Het `RecipientAdded`-event gaat meteen uit. De eigenaar heeft `delay_ledgers` lang de tijd om `remove_recipient` te doen.
+- **Niet:** een gestolen eigenaarsleutel. Met die sleutel kan de aanvaller de policy verwijderen of een nieuwe rule maken. Eigenaarssleutels moeten dus sterker beschermd zijn dan de agentsleutel.
+- **Niet:** uninstall gevolgd door install met een nieuwe startlijst. De startlijst is meteen actief, want de eigenaar zet die zelf op. Een eigenaar die via phishing zo'n herinstallatie tekent, geeft de aanvaller dus meteen een actieve ontvanger, zonder wachttijd. Hetzelfde geldt voor een install op een nieuwe rule.
+- **Niet:** een eigenaar die via phishing een verwijdering tekent: `remove_recipient`, `remove_policy`, of het verwijderen of wijzigen van de rule op de account. Dat gaat meteen in. Een verwijderde policy beschermt niets meer, en een rule zonder policies valt terug op de gewone signer-controle van de account.
+- **Gevolg voor wallets:** een wallet moet deze handelingen duidelijk en apart tonen voordat de eigenaar tekent: install of uninstall van recipient-guard (met de volledige startlijst en wachttijd), `remove_policy`, rule-wijzigingen, en elk adres plus sub-nummer bij `add_recipient`. Een samengevoegde of onleesbare transactie mag de eigenaar niet zomaar tekenen.
+- De wachttijd werkt alleen als iemand de events volgt. Monitoring valt buiten dit contract.
+
+### Lege signerset (OZ#975)
+
+Heeft een rule minstens één policy, dan controleert de account niet meer dat alle signers van de rule getekend hebben (st:358-364). Elke policy krijgt alleen de signers die echt getekend hebben. Een policy die `authenticated_signers` negeert, laat dan een betaling **zonder handtekening** toe.
+
+recipient-guard weigert daarom een lege `authenticated_signers` met `NoSigners` (3903). Dit is een harde eis. De waarschuwing in OZ#998 is niet gemerged en staat niet in 0.8.0.
+
+Heeft de agent-rule meer dan één signer en moeten er meerdere tekenen, dan moet de integrator `simple_threshold` toevoegen. recipient-guard eist maar één signer.
+
+### Autorisatie, geen uitvoering (OZ#908)
+
+`enforce` draait tijdens `__check_auth`. Het ziet de **opgegeven** call, niet de uitvoering. Voor recipient-guard is dat geen probleem: de policy houdt geen teller bij en wijzigt in `enforce` alleen de TTL. Een geautoriseerde transfer die nooit wordt uitgevoerd, laat geen sporen na. Dit verandert zodra er een plafond komt (v0.3).
+
+---
+
+## 3. Functies
+
+### 3.1 Types
+
+```rust
+#[contracttype]
+pub struct Recipient {
+    pub address: Address,
+    pub id: Option<u64>,      // None = alleen niet-muxed betalingen; Some(n) = alleen sub-nummer n
+}
+
+#[contracttype]
+pub struct RecipientGuardParams {          // Policy::AccountParams
+    pub delay_ledgers: u32,
+    pub recipients: Vec<Recipient>,        // startlijst, meteen actief
+}
+
+#[contracttype]
+pub enum RecipientStatus {
+    NotListed,
+    Pending(u32),                          // active_from
+    Active,
+}
+```
+
+### 3.2 Constanten
+
+| Naam | Waarde | Reden |
+|---|---|---|
+| `MAX_RECIPIENTS` | 20 | Actief en wachtend samen. Houdt de entry klein en `enforce` goedkoop. |
+| `MAX_DELAY_LEDGERS` | 518_400 | ~30 dagen bij ~5 s per ledger. Gelijk aan de TTL-verlenging. |
+| `DAY_IN_LEDGERS` | 17_280 | Zoals spending_limit. |
+| `TTL_EXTEND_TO` | 30 × `DAY_IN_LEDGERS` | Zoals spending_limit (`@v0.8.0:.../spending_limit.rs:152-154`). |
+| `TTL_THRESHOLD` | 29 × `DAY_IN_LEDGERS` | Idem. |
+
+### 3.3 Hoe een ontvanger gematcht wordt
+
+1. Lees `args[1]` met `MuxedAddress::try_from_val`. Dat werkt voor een gewoon adres en voor een muxed adres (NOTES §9).
+2. Bouw de sleutel `Recipient { address: to.address(), id: to.id() }`.
+3. Zoek die sleutel **exact** op in de lijst.
+
+Gevolg:
+
+| Lijstregel | Betaling naar `A` | Betaling naar muxed `(A, 5)` | Betaling naar muxed `(A, 6)` |
+|---|---|---|---|
+| `(A, None)` | toegestaan | geweigerd | geweigerd |
+| `(A, Some(5))` | geweigerd | toegestaan | geweigerd |
+
+Wil de eigenaar zowel `A` als `(A, 5)` toestaan, dan zijn dat twee lijstregels.
+
+Een ontvanger is **actief** als `e.ledger().sequence() >= active_from`. Op ledger `active_from` zelf is hij dus al actief.
+
+### 3.4 Policy-trait
+
+#### `enforce(e, context: Context, authenticated_signers: Vec<Signer>, context_rule: ContextRule, smart_account: Address)`
+
+- **Autorisatie:** `smart_account.require_auth()`. De smart account is hier zelf de aanroeper (vanuit `__check_auth`), dus dat lukt alleen via de account.
+- **Gedrag**, in deze volgorde. De eerste controle die faalt, bepaalt de fout.
+
+| # | Controle | Fout |
+|---|---|---|
+| 1 | `smart_account.require_auth()` | host-authfout |
+| 2 | `authenticated_signers` is niet leeg | `NoSigners` (3903) |
+| 3 | Er is data voor `(smart_account, context_rule.id)` | `NotInstalled` (3900) |
+| 4 | `context_rule.context_type` is `CallContract(token)` | `NotAllowed` (3904) |
+| 5 | `context` is `Context::Contract` met `contract == token` | `NotAllowed` (3904) |
+| 6 | `fn_name == "transfer"` | `NotAllowed` (3904) |
+| 7 | `args.len() == 3` | `NotAllowed` (3904) |
+| 8 | `args[0]` decodeert als `Address` en is gelijk aan `smart_account` | `NotAllowed` (3904) |
+| 9 | `args[2]` decodeert als `i128` | `NotAllowed` (3904) |
+| 10 | bedrag `> 0` | `InvalidAmount` (3905) |
+| 11 | `args[1]` decodeert als `MuxedAddress` | `NotAllowed` (3904) |
+| 12 | `Recipient { address, id }` staat op de lijst | `RecipientNotAllowed` (3906) |
+| 13 | ontvanger is actief (`sequence >= active_from`) | `RecipientPending` (3907) |
+| 14 | TTL verlengen (§4) | — |
+
+- Controle 8: normaal vraagt een token alleen `from.require_auth()`, dus `from` is altijd de account. De check is een extra laag tegen een token dat de auth van iemand anders vraagt.
+- Controle 4: `install` weigert al andere rule-types. De check blijft, zodat `enforce` niet op `install` hoeft te vertrouwen.
+- **Events:** geen. Het token geeft zelf al een transfer-event.
+- `i128::MAX` is toegestaan (geen plafond in v0.1).
+
+#### `install(e, install_params: RecipientGuardParams, context_rule: ContextRule, smart_account: Address)`
+
+- **Autorisatie:** `smart_account.require_auth()`.
+- **Gedrag:**
+  1. `context_rule.context_type` moet `CallContract(_)` zijn, anders `OnlyCallContractAllowed` (3902).
+  2. Er mag nog geen data zijn voor `(smart_account, context_rule.id)`, anders `AlreadyInstalled` (3901).
+  3. `1 <= delay_ledgers <= MAX_DELAY_LEDGERS`, anders `InvalidDelay` (3910).
+  4. `recipients.len() <= MAX_RECIPIENTS`, anders `TooManyRecipients` (3911).
+  5. Geen dubbele `Recipient` in de startlijst, anders `DuplicateRecipient` (3912).
+  6. Elke ontvanger krijgt `active_from = e.ledger().sequence()`, en is dus meteen actief.
+  7. Opslaan en TTL zetten. Een lege startlijst is toegestaan.
+- **Event:** `RecipientGuardInstalled`.
+
+#### `uninstall(e, context_rule: ContextRule, smart_account: Address)`
+
+- **Autorisatie:** `smart_account.require_auth()`.
+- **Gedrag:** is er geen data voor `(smart_account, context_rule.id)`, dan `NotInstalled` (3900). De trait eist dat `uninstall` dan panickt (`@v0.8.0:.../policies/mod.rs:128-130`). Anders wordt de hele entry verwijderd: lijst, wachtende ontvangers en wachttijd.
+- **Event:** `RecipientGuardUninstalled`.
+
+### 3.5 Beheerfuncties
+
+Beide hebben de vorm `fn(e, smart_account: Address, context_rule_id: u32, recipient: Recipient)`. Beide beginnen met `smart_account.require_auth()`. Is er geen data voor `(smart_account, context_rule_id)`, dan `NotInstalled` (3900).
+
+#### `add_recipient`
+
+1. `recipient` staat nog niet op de lijst (actief of wachtend), anders `RecipientAlreadyListed` (3908).
+2. Er staan minder dan `MAX_RECIPIENTS` ontvangers op de lijst, anders `TooManyRecipients` (3911).
+3. `active_from = sequence + delay_ledgers` met `checked_add`, bij overflow `MathOverflow` (3913).
+4. Opslaan, TTL verlengen.
+- **Event:** `RecipientAdded`.
+
+#### `remove_recipient`
+
+Werkt voor een **wachtende én een actieve** ontvanger. Werkt meteen, zonder wachttijd.
+
+1. Niet op de lijst: `RecipientNotListed` (3909). Dit is de enige toestandsfout.
+2. De vorige status bepalen op de huidige ledger: `Pending(active_from)` als `sequence < active_from`, anders `Active`.
+3. Verwijderen, TTL verlengen.
+- **Event:** `RecipientRemoved`, met de vorige status.
+
+Na `remove_recipient` kan dezelfde ontvanger opnieuw worden toegevoegd. De wachttijd begint dan opnieuw.
+
+**Beslissing (2026-11-29): één functie voor verwijderen en annuleren.**
+Eerst waren er twee functies: `remove_recipient` (alleen actief) en `cancel_recipient` (alleen wachtend). Daardoor ontstond een race rond `active_from`. Een eigenaar die vlak voor `active_from` annuleerde, kon één ledger later `RecipientAlreadyActive` krijgen en moest het dan opnieuw proberen met `remove_recipient`. In die tussentijd kon de agent al betalen.
+Nu is er één `remove_recipient` die in beide toestanden werkt. Een noodverwijdering slaagt dus altijd in één transactie, wat de status ook is. Wat de status was, staat in het event (`previous_status`). Daardoor zijn `cancel_recipient`, het event `RecipientCancelled` en de fout `RecipientAlreadyActive` vervallen.
+
+### 3.6 Leesfuncties
+
+Geen autorisatie. Is er geen data voor `(smart_account, context_rule_id)`, dan `NotInstalled` (3900). Verlengen de TTL zoals elke read (§4).
+
+| Functie | Geeft terug |
+|---|---|
+| `get_recipients(e, smart_account, context_rule_id) -> Map<Recipient, u32>` | Alle ontvangers met hun `active_from` |
+| `get_recipient_status(e, smart_account, context_rule_id, recipient) -> RecipientStatus` | `NotListed`, `Pending(active_from)` of `Active` |
+| `get_delay_ledgers(e, smart_account, context_rule_id) -> u32` | De wachttijd |
+
+---
+
+## 4. Opslag en TTL
+
+```rust
+#[contracttype]
+pub enum RecipientGuardStorageKey {
+    AccountContext(Address, u32),          // (smart_account, context_rule_id)
+}
+
+#[contracttype]
+pub struct RecipientGuardData {
+    pub delay_ledgers: u32,
+    pub recipients: Map<Recipient, u32>,   // ontvanger -> active_from
+}
+```
+
+- **Persistent** storage, **één entry** per `(smart_account, context_rule_id)`. Zo zijn accounts en rules volledig van elkaar gescheiden, net als bij spending_limit (`@v0.8.0:.../spending_limit.rs:143-148`).
+- Eén entry in plaats van één per ontvanger, omdat:
+  - `uninstall` dan één entry wist, zonder aparte index;
+  - lijst opvragen één read is;
+  - er maar één TTL is die kan verlopen.
+  - Met max 20 ontvangers blijft de entry klein (orde 1-2 KB), ver onder de limiet van 65.536 bytes.
+- `Map` voorkomt dubbele ontvangers vanzelf.
+- **TTL:** bij elke read en write: `extend_ttl(key, TTL_THRESHOLD, TTL_EXTEND_TO)`. Een actieve agent houdt de entry dus levend.
+- **Gearchiveerde entry:** wordt de entry 30 dagen niet gebruikt, dan wordt hij gearchiveerd. `enforce` faalt dan dicht tot de entry hersteld is. Een betaling gaat nooit door zonder een leesbare lijst.
+- **Rule-ID's** worden door de account niet hergebruikt (`NextId` loopt alleen op, `@v0.8.0:.../smart_account/storage.rs:813-874`). Een nieuwe rule erft dus nooit de lijst van een oude. `uninstall` ruimt toch alles op.
+- Wordt een rule verwijderd en panickt `uninstall` (bijv. `NotInstalled`), dan gaat de account door (`try_uninstall`, NOTES §2). Er blijft dan hooguit een wees-entry achter die vanzelf archiveert.
+
+---
+
+## 5. Events en foutcodes
+
+### Events
+
+Alle events gebruiken `#[contractevent]` en hebben `smart_account` en `context_rule_id` als topics. Er wordt nooit een volledige `Context` meegestuurd (event-grootte, OZ#852).
+
+| Event | Data | Wanneer |
+|---|---|---|
+| `RecipientGuardInstalled` | `delay_ledgers: u32`, `recipients: Vec<Recipient>` | `install` |
+| `RecipientGuardUninstalled` | — | `uninstall` |
+| `RecipientAdded` | `recipient: Recipient`, `active_from: u32` | `add_recipient` |
+| `RecipientRemoved` | `recipient: Recipient`, `previous_status: RecipientStatus` (altijd `Pending(active_from)` of `Active`, nooit `NotListed`) | `remove_recipient` |
+
+`enforce` stuurt geen event.
+
+### Foutcodes
+
+`#[contracterror] #[repr(u32)] pub enum RecipientGuardError`, in de range 3900–3999 die gereserveerd is voor externe policies (`@v0.8.0:Architecture.md:261-266`).
+
+| Code | Naam | Betekenis |
+|---|---|---|
+| 3900 | `NotInstalled` | Geen data voor deze account en rule |
+| 3901 | `AlreadyInstalled` | Tweede install op dezelfde account en rule |
+| 3902 | `OnlyCallContractAllowed` | Install op een rule die geen `CallContract` is |
+| 3903 | `NoSigners` | `authenticated_signers` is leeg |
+| 3904 | `NotAllowed` | Verkeerde context, contract, functie, aantal args, `from`, of args die niet decoderen |
+| 3905 | `InvalidAmount` | Bedrag ≤ 0 |
+| 3906 | `RecipientNotAllowed` | Ontvanger staat niet (exact) op de lijst |
+| 3907 | `RecipientPending` | Ontvanger staat op de lijst maar is nog niet actief |
+| 3908 | `RecipientAlreadyListed` | Toevoegen van een ontvanger die al actief of wachtend is |
+| 3909 | `RecipientNotListed` | Verwijderen van een onbekende ontvanger |
+| 3910 | `InvalidDelay` | `delay_ledgers` is 0 of groter dan `MAX_DELAY_LEDGERS` |
+| 3911 | `TooManyRecipients` | Meer dan `MAX_RECIPIENTS` ontvangers |
+| 3912 | `DuplicateRecipient` | Dubbele ontvanger in de startlijst |
+| 3913 | `MathOverflow` | `sequence + delay_ledgers` loopt over |
+
+---
+
+## 6. Testlijst
+
+Elke regel krijgt minstens één test die moet **slagen** en één die moet **falen**. Een falende test controleert de exacte foutcode.
+
+**Lagen:**
+- **U (unit):** het policy-contract direct aanroepen in een test-`Env`, met `mock_all_auths` of gerichte `mock_auths`.
+- **I (integratie):** een echte smart account uit stellar-accounts 0.8.0, met de echte `__check_auth`, ed25519-signers en recipient-guard op een `CallContract(token)`-rule. Een SAC als token. stellar-accounts 0.8.0 heeft geen `testutils` en OZ#998 is niet gemerged, dus deze harness bouwen we zelf (patroon: `@v0.8.0:packages/accounts/src/smart_account/test/auth_entries.rs`).
+
+`A` = account, `R` = rule, `T` = token van de rule, `X`, `Y` = ontvangers.
+
+### 6.1 Aanvalslijst
+
+| ID | Regel | Moet slagen | Moet falen | Laag |
+|---|---|---|---|---|
+| T01 | Niet-goedgekeurd adres | `transfer` naar actieve `X` | `transfer` naar `Y` (niet op lijst) → 3906 | U + I |
+| T02 | Actief vóór de wachttijd | `X` toegevoegd op ledger `s`; `transfer` op ledger `s + delay` | `transfer` op ledger `s + delay - 1` → 3907 | U + I |
+| T03 | Muxed adres | Lijst `(X, None)`: naar `X`. Lijst `(X, Some(5))`: naar muxed `(X, 5)` | Lijst `(X, None)`: naar muxed `(X, 5)` → 3906. Lijst `(X, Some(5))`: naar muxed `(X, 6)` → 3906 en naar `X` → 3906 | U (+ I op testnet, zie §7) |
+| T04 | Andere functie | `transfer` op `T` | `approve`, `transfer_from`, `burn` op `T` → 3904 | U + I |
+| T05 | Ander token | `transfer` op `T` | U: context met `contract = T2` → 3904. I: `transfer` op `T2` met de agent-rule wordt door de account geweigerd | U + I |
+| T06 | Bedrag | bedrag `1` en `i128::MAX` | bedrag `0`, `-1`, `i128::MIN` → 3905 | U |
+| T07 | Agent die zelf een ontvanger toevoegt | Eigenaar (admin-rule) roept `add_recipient` aan | Agent tekent `add_recipient` met de token-rule → geweigerd door account; agent kiest de admin-rule → 3016 `UnauthorizedSigner`. Ook `remove_recipient`, `uninstall` (via `remove_policy`) | I |
+| T08 | Lege signerset | `enforce` met één signer | U: `enforce` met lege `authenticated_signers` → 3903. I: rule met signers + recipient-guard, transfer zonder handtekening → geweigerd | U + I |
+| T09 | Scheiding tussen accounts | `X` op lijst van `(A, R)`: transfer vanuit `A` | Zelfde rule-ID, account `B` zonder `X` → 3906 (of 3900 als `B` niet geïnstalleerd is) | U |
+| T10 | Scheiding tussen rules | `X` op `(A, R1)`: transfer via `R1` | `X` niet op `(A, R2)`: transfer via `R2` → 3906 | U |
+| T11 | Scheiding bij beheer | `A` beheert zijn eigen lijst | `add_recipient(B, R, X)` met alleen auth van `A` → authfout | U |
+| T12 | Uninstall | Na uninstall is de opslag weg | Daarna `enforce`, `get_recipients`, `add_recipient` → 3900; tweede uninstall → 3900 | U |
+| T13 | Herinstallatie | Herinstall met startlijst `[Y]`: `Y` meteen actief | Oude actieve `X` en oude wachtende `Z` → 3906 na herinstall | U |
+| T14 | Geannuleerde ontvanger | `remove_recipient(X)` tijdens de wachttijd slaagt | `transfer` naar `X` na afloop van de oorspronkelijke wachttijd → 3906 | U |
+| T15 | Maximum ontvangers | 20 ontvangers (startlijst of via add) | 21e via `add_recipient` → 3911; startlijst van 21 → 3911 | U |
+| T16 | Andere `from` | `transfer(from = A, ...)` | `transfer(from = B, ...)` in een context voor `A` → 3904 | U |
+
+### 6.2 Enforce: overige regels
+
+| ID | Regel | Moet slagen | Moet falen | Laag |
+|---|---|---|---|---|
+| T17 | Niet geïnstalleerd | `enforce` na install | `enforce` zonder install → 3900 | U |
+| T18 | Auth van de account | `enforce` met auth van `A` | `enforce` zonder auth van `A` → authfout | U |
+| T19 | Contexttype | `Context::Contract` | `Context::CreateContractHostFn` / `CreateContractWithCtorHostFn` → 3904 | U |
+| T20 | Vorm van de args | 3 args met juiste types | 2 args, 4 args → 3904; `to` is een `i128` → 3904; `amount` is een `Address` → 3904; `from` is geen `Address` → 3904 | U |
+| T21 | Volgorde van controles | — | Lege signers én onbekende ontvanger → 3903 (niet 3906); `approve` met bedrag 0 → 3904 (niet 3905) | U |
+
+### 6.3 Install
+
+| ID | Regel | Moet slagen | Moet falen | Laag |
+|---|---|---|---|---|
+| T22 | Rule-type | Install op `CallContract(T)` | Install op `Default` en `CreateContract` → 3902 | U |
+| T23 | Dubbele install | Eerste install | Tweede install op `(A, R)` → 3901 | U |
+| T24 | Wachttijd | `delay = 1` en `delay = 518_400` | `delay = 0` en `delay = 518_401` → 3910 | U |
+| T25 | Startlijst | Lege lijst; 20 unieke ontvangers; `(X, None)` en `(X, Some(5))` samen | Dubbele `(X, None)` → 3912 | U |
+| T26 | Startlijst meteen actief | `transfer` naar startontvanger op de install-ledger | — (falende kant gedekt door T02) | U |
+| T27 | Auth bij install | Install met auth van `A` | Install zonder auth van `A` → authfout | U |
+
+### 6.4 Beheer
+
+| ID | Regel | Moet slagen | Moet falen | Laag |
+|---|---|---|---|---|
+| T28 | Toevoegen | `add_recipient` met auth: status `Pending(s + delay)` | Zonder auth → authfout; `X` al wachtend of actief → 3908 | U |
+| T29 | Opnieuw toevoegen | Na `remove` (van een actieve of wachtende ontvanger): opnieuw toevoegen, nieuwe wachttijd vanaf nu | Transfer vóór de nieuwe `active_from` → 3907 | U |
+| T30 | Ruimte na verwijderen | Lijst vol (20), `remove`, dan `add` slaagt | Lijst vol, `add` → 3911 | U |
+| T31 | Verwijderen in beide toestanden | `remove_recipient` op actieve `X` (event `previous_status = Active`) en op wachtende `Y` (event `previous_status = Pending(active_from)`); daarna transfer naar `X` en `Y` → 3906 | Onbekend → 3909; twee keer dezelfde verwijderen → tweede keer 3909; zonder auth → authfout | U |
+| T32 | Verwijderen rond `active_from` | Op ledger `active_from - 1`: remove slaagt, `previous_status = Pending(active_from)`. Op ledger `active_from` zelf: remove slaagt, `previous_status = Active`. Daarna in beide gevallen transfer → 3906 | — (geen toestandsfout mogelijk behalve 3909, gedekt door T31) | U |
+| T33 | Beheer zonder install | — | `add_recipient`, `remove_recipient` op niet-geïnstalleerde `(A, R)` → 3900 | U |
+| T34 | Overflow | `add_recipient` bij normale `sequence` | `sequence` vlak onder `u32::MAX` met `delay` dat erover gaat → 3913 | U |
+
+### 6.5 Leesfuncties, events en TTL
+
+| ID | Regel | Moet slagen | Moet falen | Laag |
+|---|---|---|---|---|
+| T35 | Status over tijd | `get_recipient_status`: `NotListed` → `Pending(n)` → `Active` (op ledger `n`); `get_recipients` en `get_delay_ledgers` kloppen | Leesfuncties op niet-geïnstalleerde `(A, R)` → 3900 | U |
+| T36 | Events | install, uninstall, add en remove geven elk precies hun event, met de juiste topics en data (bij remove inclusief `previous_status`) | `enforce` geeft geen eigen event; een falende call geeft geen event | U |
+| T37 | TTL | Na `enforce` en na elke beheercall is de TTL ≥ `TTL_THRESHOLD` | Entry verlopen (ledger voorbij de TTL zonder gebruik) → `enforce` faalt, betaling gaat niet door | U |
+| T38 | Uninstall laat anderen ongemoeid | Na uninstall van `(A, R1)` werken `(A, R2)` en `(B, R1)` gewoon | — (falende kant gedekt door T12) | U |
+
+---
+
+## 7. Open vragen
+
+1. **Muxed contract-adressen (CAP-84) onder SDK 28.** Testnet draait protocol 30. Volgens de SDK-28-doc bestaan muxed contract-adressen niet. Werkt `MuxedAddress::try_from_val` + `.address()` / `.id()` op een `W…`-ontvanger? Zo niet, dan faalt `enforce` dicht met 3904. Dat is veilig, maar zo'n betaling is dan onmogelijk. Testen op testnet vóór v0.1 af is (NOTES open vragen 2, 3, 4).
+2. **Integratie-harness.** Zelf bouwen voor T07, T08 en de I-kant van T01-T05. Overstappen op de `testutils` uit OZ#998 zodra die in een release zit.
+3. **Event bij elke betaling?** Nu niet, want het token geeft al een event. Heroverwegen als monitoring per rule nodig blijkt.
+4. **Wachttijd wijzigbaar maken (v0.2?).** Verlengen kan meteen. Verkorten moet zelf de oude wachttijd volgen, anders kan een per ongeluk getekende verkorting de bescherming omzeilen.
+5. **Geen plafond in v0.1.** Een gestolen agentsleutel kan het hele saldo naar één actieve ontvanger sturen. Advies in de README: combineer met `spending_limit`. Voor het plafond in v0.3 geldt de kanttekening van OZ#908 (NOTES open vraag 2b).
+6. **Overstap naar stellar-accounts 0.9.** Daar verandert het event-formaat van OZ-policies (`EnforcedContext`, rule-ID als topic). recipient-guard heeft al geen enforce-event en zet de rule-ID al in de topics. Controleren of de trait gelijk blijft.
