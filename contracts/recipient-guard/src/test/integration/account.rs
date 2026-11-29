@@ -5,13 +5,13 @@ extern crate std;
 use soroban_sdk::{
     auth::Context,
     vec,
-    xdr::{ContractEventBody, ScSymbol, ScVal},
+    xdr::{ContractEvent, ContractEventBody, ScAddress, ScSymbol, ScVal},
     testutils::Events as _,
     Address, Event, IntoVal, Map, Val, Vec,
 };
 use stellar_accounts::{policies::spending_limit::SpendingLimitAccountParams, smart_account::ContextRuleType};
 
-use super::{code, world, SpendingLimitClient, World, BALANCE, DELAY};
+use super::{auth_failed, code, err_of, world, SpendingLimitClient, World, BALANCE, DELAY};
 use crate::{
     test::{assert_contract_err, call_ctx, plain, transfer_ctx},
     RecipientGuardError as E, RecipientGuardUninstalled, RecipientStatus,
@@ -72,7 +72,7 @@ fn t07_agent_cannot_manage_recipient_guard() {
 
     // End-to-end: the agent's add_recipient fails and nothing is listed.
     w.authorize(&w.agent, rule, &w.policy, "add_recipient", w.mgmt_args(rule, &plain(&x)));
-    assert!(w.rg.try_add_recipient(&w.account, &rule, &plain(&x)).is_err());
+    assert_eq!(err_of(w.rg.try_add_recipient(&w.account, &rule, &plain(&x))), auth_failed());
     assert_eq!(w.rg.get_recipient_status(&w.account, &rule, &plain(&x)), RecipientStatus::NotListed);
 }
 
@@ -86,6 +86,14 @@ fn t07_agent_cannot_remove_policy_on_account() {
 
     assert_eq!(w.check(&[rule], &[&w.agent], &ctx), Err(code(3002)));
     assert_eq!(w.check(&[w.admin], &[&w.agent], &ctx), Err(code(3002)));
+    // Rule on the account itself WITH a policy: context validates, agent is not a rule signer.
+    let account_admin = w.add_rule(
+        ContextRuleType::CallContract(w.account.clone()),
+        None,
+        &[&w.owner],
+        w.only(&w.threshold, w.threshold_param(1)),
+    );
+    assert_eq!(w.check(&[account_admin], &[&w.agent], &ctx), Err(code(3016)));
     assert_eq!(w.rg_policy_id(rule), pid);
 }
 
@@ -132,7 +140,7 @@ fn t41_together_with_spending_limit() {
     w.add_policy_setup(rule, &w.spending, limit.into_val(&w.env));
     let sl = SpendingLimitClient::new(&w.env, &w.spending);
 
-    assert!(w.pay(rule, &x, 400));
+    assert_eq!(w.pay(rule, &x, 400), Ok(()));
     assert_eq!(w.tok.balance(&x), 400);
     let history = sl.get_spending_limit_data(&rule, &w.account);
 
@@ -162,10 +170,11 @@ fn t42_agent_key_in_rule_on_recipient_guard_bypasses_delay() {
     // Misconfiguration (violates integrator requirement 1): M = CallContract(recipient-guard) with the agent key.
     let m = w.add_rule(ContextRuleType::CallContract(w.policy.clone()), None, &[&w.agent], Map::new(&w.env));
     let env = &w.env;
+    let s = env.ledger().sequence();
 
     agent_on_rg(&w, m, "add_recipient", w.mgmt_args(rule, &plain(&x)));
     w.rg.add_recipient(&w.account, &rule, &plain(&x));
-    assert!(matches!(w.rg.get_recipient_status(&w.account, &rule, &plain(&x)), RecipientStatus::Pending(_)));
+    assert_eq!(w.rg.get_recipient_status(&w.account, &rule, &plain(&x)), RecipientStatus::Pending(s + DELAY));
 
     // uninstall + install with a fresh start list: no delay at all.
     let r = w.rule(rule);
@@ -176,7 +185,7 @@ fn t42_agent_key_in_rule_on_recipient_guard_bypasses_delay() {
     w.rg.install(&params, &r, &w.account);
 
     assert_eq!(w.rg.get_recipient_status(&w.account, &rule, &plain(&y)), RecipientStatus::Active);
-    assert!(w.pay(rule, &y, 10));
+    assert_eq!(w.pay(rule, &y, 10), Ok(()));
     assert_eq!(w.tok.balance(&y), 10);
 }
 
@@ -193,39 +202,65 @@ fn t42_without_misconfigured_rule_rejected() {
 
 // ---------- T43 ----------
 
+fn uninstalled_event(w: &World, rule: u32) -> ContractEvent {
+    RecipientGuardUninstalled { smart_account: w.account.clone(), context_rule_id: rule }.to_xdr(&w.env, &w.policy)
+}
+
+/// The owner uninstalls directly on recipient-guard; exactly our event goes out.
+fn owner_uninstall_direct(w: &World, rule: u32) {
+    let env = &w.env;
+    let r = w.rule(rule);
+    w.authorize(&w.owner, w.admin, &w.policy, "uninstall", vec![env, r.into_val(env), w.account.to_val()]);
+    w.rg.uninstall(&r, &w.account);
+    assert_eq!(env.events().all().events(), [uninstalled_event(w, rule)]);
+    assert_contract_err(w.rg.try_get_recipients(&w.account, &rule), E::NotInstalled);
+}
+
+/// `policy_removed` from the account, for exactly this rule.
+fn has_policy_removed(w: &World, events: &[ContractEvent], rule: u32) -> bool {
+    let ScAddress::Contract(account_id) = ScAddress::from(&w.account) else {
+        panic!("smart account is a contract")
+    };
+    let topics = [ScVal::Symbol(ScSymbol("policy_removed".try_into().unwrap())), ScVal::U32(rule)];
+    events.iter().any(|e| {
+        let ContractEventBody::V0(body) = &e.body;
+        e.contract_id.as_ref() == Some(&account_id) && body.topics.as_slice() == topics
+    })
+}
+
 #[test]
 fn t43_uninstall_is_recoverable() {
     let w = world();
     let x = w.new_address();
     let rule = w.agent_rule(&[plain(&x)]);
     let env = &w.env;
-    let r = w.rule(rule);
-
-    // The owner uninstalls directly on recipient-guard.
-    w.authorize(&w.owner, w.admin, &w.policy, "uninstall", vec![env, r.into_val(env), w.account.to_val()]);
-    w.rg.uninstall(&r, &w.account);
-    assert_contract_err(w.rg.try_get_recipients(&w.account, &rule), E::NotInstalled);
+    owner_uninstall_direct(&w, rule);
 
     // remove_policy still succeeds: the account's try_uninstall swallows NotInstalled.
     let pid = w.rg_policy_id(rule);
     w.owner_on_account("remove_policy", vec![env, rule.into_val(env), pid.into_val(env)]);
     w.sa.remove_policy(&rule, &pid);
     let all = env.events().all();
-    let events = all.events();
-    let uninstalled = RecipientGuardUninstalled { smart_account: w.account.clone(), context_rule_id: rule }
-        .to_xdr(env, &w.policy);
-    assert!(!events.contains(&uninstalled));
-    let policy_removed = ScVal::Symbol(ScSymbol("policy_removed".try_into().unwrap()));
-    assert!(events.iter().any(|e| {
-        let ContractEventBody::V0(body) = &e.body;
-        body.topics.first() == Some(&policy_removed)
-    }));
+    assert!(!all.events().contains(&uninstalled_event(&w, rule)));
+    assert!(has_policy_removed(&w, all.events(), rule));
     assert!(w.rule(rule).policies.first_index_of(&w.policy).is_none());
+}
 
-    // remove_context_rule succeeds too.
+#[test]
+fn t43_remove_context_rule_after_direct_uninstall() {
+    let w = world();
+    let x = w.new_address();
+    let rule = w.agent_rule(&[plain(&x)]);
+    let env = &w.env;
+    owner_uninstall_direct(&w, rule);
+
+    // recipient-guard is still on the rule: remove_context_rule calls its
+    // uninstall, gets NotInstalled, and goes on (try_uninstall).
+    assert!(w.rule(rule).policies.first_index_of(&w.policy).is_some());
     w.owner_on_account("remove_context_rule", vec![env, rule.into_val(env)]);
     w.sa.remove_context_rule(&rule);
-    assert!(w.sa.try_get_context_rule(&rule).is_err());
+    assert!(!env.events().all().events().contains(&uninstalled_event(&w, rule)));
+    assert_eq!(err_of(w.sa.try_get_context_rule(&rule)), code(3000));
 }
 
 // ---------- T44 ----------
@@ -249,7 +284,7 @@ fn t44_after_remove_policy_agent_is_unrestricted() {
     // Characterization (integrator requirement 6): both now pass.
     assert_eq!(w.check(&[rule], &[&w.agent], &[w.transfer(&y, 10)]), Ok(()));
     assert_eq!(w.check(&[rule], &[&w.agent], &[approve]), Ok(()));
-    assert!(w.pay(rule, &y, 10));
+    assert_eq!(w.pay(rule, &y, 10), Ok(()));
     assert_eq!(w.tok.balance(&w.account), BALANCE - 10);
 }
 

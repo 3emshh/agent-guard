@@ -6,7 +6,7 @@ extern crate std;
 use soroban_sdk::{vec, Bytes, IntoVal, Map, Vec};
 use stellar_accounts::smart_account::{ContextRuleType, Signer};
 
-use super::{code, world, BALANCE};
+use super::{auth_failed, code, world, BALANCE};
 use crate::{
     test::{account_address, call_ctx, muxed, muxed_entry, plain, transfer_ctx},
     RecipientGuardError as E,
@@ -28,6 +28,11 @@ fn policy_order_add_context_rule_sorts_by_address_add_policy_appends() {
     let mut sorted = std::vec![w.policy.clone(), w.threshold.clone()];
     sorted.sort();
     assert_eq!(w.rule(rule).policies, Vec::from_slice(&w.env, &sorted));
+    // Enforce follows that stored order: without a signature, whichever policy
+    // sorts first fails first.
+    let expected = if w.policy < w.threshold { E::NoSigners.into() } else { code(3202) };
+    let to = w.new_address();
+    assert_eq!(w.check_sigs(&[rule], no_sigs(), &[w.transfer(&to, 10)]), Err(expected));
 
     // `add_policy` appends: threshold first, recipient-guard second.
     let rule = w.agent_rule(&[]);
@@ -43,7 +48,7 @@ fn t01_transfer_to_active_recipient() {
     let rule = w.agent_rule(&[plain(&x)]);
 
     assert_eq!(w.check(&[rule], &[&w.agent], &[w.transfer(&x, 10)]), Ok(()));
-    assert!(w.pay(rule, &x, 10));
+    assert_eq!(w.pay(rule, &x, 10), Ok(()));
     assert_eq!(w.tok.balance(&x), 10);
     assert_eq!(w.tok.balance(&w.account), BALANCE - 10);
 }
@@ -65,7 +70,7 @@ fn t01_unlisted_recipient_rejected() {
     let rule = w.agent_rule(&[plain(&x)]);
 
     assert_eq!(w.check(&[rule], &[&w.agent], &[w.transfer(&y, 10)]), Err(E::RecipientNotAllowed.into()));
-    assert!(!w.pay(rule, &y, 10));
+    assert_eq!(w.pay(rule, &y, 10), Err(auth_failed()));
     assert_eq!(w.tok.balance(&y), 0);
     assert_eq!(w.tok.balance(&w.account), BALANCE);
 }
@@ -82,11 +87,11 @@ fn t02_added_recipient_active_after_delay() {
 
     w.set_ledger(s + super::DELAY - 1);
     assert_eq!(w.check(&[rule], &[&w.agent], &[w.transfer(&x, 10)]), Err(E::RecipientPending.into()));
-    assert!(!w.pay(rule, &x, 10));
+    assert_eq!(w.pay(rule, &x, 10), Err(auth_failed()));
 
     w.set_ledger(s + super::DELAY);
     assert_eq!(w.check(&[rule], &[&w.agent], &[w.transfer(&x, 10)]), Ok(()));
-    assert!(w.pay(rule, &x, 10));
+    assert_eq!(w.pay(rule, &x, 10), Ok(()));
     assert_eq!(w.tok.balance(&x), 10);
 }
 
@@ -117,6 +122,25 @@ fn t03_muxed_entry_matches_only_its_id() {
         Err(E::RecipientNotAllowed.into())
     );
     assert_eq!(w.check(&[rule], &[&w.agent], &[w.transfer(&x, 10)]), Err(E::RecipientNotAllowed.into()));
+}
+
+#[test]
+fn t03_muxed_end_to_end() {
+    let w = world();
+    let x = w.holder();
+
+    // Real SAC transfers to muxed G addresses: the host builds the context.
+    let rule = w.agent_rule(&[muxed_entry(&x, 5)]);
+    assert_eq!(w.pay(rule, muxed(&x, 5), 10), Ok(()));
+    assert_eq!(w.tok.balance(&x), 10);
+    assert_eq!(w.pay(rule, muxed(&x, 6), 10), Err(auth_failed()));
+    assert_eq!(w.pay(rule, &x, 10), Err(auth_failed()));
+    assert_eq!(w.tok.balance(&x), 10);
+
+    let plain_rule = w.agent_rule(&[plain(&x)]);
+    assert_eq!(w.pay(plain_rule, muxed(&x, 5), 10), Err(auth_failed()));
+    assert_eq!(w.pay(plain_rule, &x, 10), Ok(()));
+    assert_eq!(w.tok.balance(&x), 20);
 }
 
 // ---------- T04 ----------
@@ -225,9 +249,9 @@ fn t46_real_install_via_admin_rule() {
     w.sa.add_policy(&rule, &w.policy, &param);
 
     assert_eq!(w.rule(rule).policies, vec![env, w.threshold.clone(), w.policy.clone()]);
-    assert!(w.pay(rule, &x, 10));
+    assert_eq!(w.pay(rule, &x, 10), Ok(()));
     assert_eq!(w.tok.balance(&x), 10);
     assert_eq!(w.check(&[rule], &[&w.agent], &[w.transfer(&y, 10)]), Err(E::RecipientNotAllowed.into()));
-    assert!(!w.pay(rule, &y, 10));
+    assert_eq!(w.pay(rule, &y, 10), Err(auth_failed()));
     assert_eq!(w.tok.balance(&y), 0);
 }

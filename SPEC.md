@@ -348,7 +348,7 @@ Elke regel krijgt minstens één test die moet **slagen** en één die moet **fa
   - **Authfouten** asserten we met een aanroep zonder `try_` en `#[should_panic(expected = "Error(Auth, InvalidAction)")]`. Een `try_`-aanroep ziet bij een authfout alleen `Error(Context, InvalidAction)`, dus daarmee controleren we alleen dát de call faalt en wat er daarna nog in de opslag staat (NOTES §12.8).
 - **I (integratie):** een echte smart account uit stellar-accounts 0.8.0, met de echte `__check_auth`, ed25519-signers en recipient-guard op een `CallContract(token)`-rule. Een SAC als token. stellar-accounts 0.8.0 heeft geen `testutils` en OZ#998 is niet gemerged, dus deze harness bouwen we zelf (patroon: `@v0.8.0:packages/accounts/src/smart_account/test/auth_entries.rs`; aanpak §7.2).
   - **Exacte foutcodes** (3002, 3016, 3221, 3903, 3906, …) asserten we via `env.try_invoke_contract_check_auth`, met een getekende `AuthDigestPreimage`-digest.
-  - Een end-to-end-call met `set_auths` geeft bij falen alleen `Error(Auth, InvalidAction)`; de echte code staat dan alleen in de diagnostische log. Die route gebruiken we alleen om saldi te controleren (NOTES §12.5).
+  - Een end-to-end-call met `set_auths` geeft bij falen alleen een generieke fout: `Error(Auth, InvalidAction)` zonder `try_`, `Error(Context, InvalidAction)` met `try_`. De echte code staat dan alleen in de diagnostische log. Die route gebruiken we voor wat `__check_auth` alleen niet laat zien: saldi, opslag en events na een echte call (beheercalls, T42-T46), en een betaling waarvan de host de context zelf bouwt (T03) (NOTES §12.5, §12.8).
 
 `A` = account, `R` = rule, `T` = token van de rule, `X`, `Y` = ontvangers.
 
@@ -358,7 +358,7 @@ Elke regel krijgt minstens één test die moet **slagen** en één die moet **fa
 |---|---|---|---|---|
 | T01 | Niet-goedgekeurd adres | `transfer` naar actieve `X`; lijst `[X, Y]`: `transfer` naar `X` én naar `Y` | `transfer` naar `Y` (niet op lijst) → 3906 | U + I |
 | T02 | Actief vóór de wachttijd | `X` toegevoegd op ledger `s`; `transfer` op ledger `s + delay` | `transfer` op ledger `s + delay - 1` → 3907 | U + I |
-| T03 | Muxed adres | Lijst `(X, None)`: naar `X`. Lijst `(X, Some(5))`: naar muxed `(X, 5)` | Lijst `(X, None)`: naar muxed `(X, 5)` → 3906. Lijst `(X, Some(5))`: naar muxed `(X, 6)` → 3906 en naar `X` → 3906 | U (+ I op testnet, zie §7) |
+| T03 | Muxed adres | Lijst `(X, None)`: naar `X`. Lijst `(X, Some(5))`: naar muxed `(X, 5)` | Lijst `(X, None)`: naar muxed `(X, 5)` → 3906. Lijst `(X, Some(5))`: naar muxed `(X, 6)` → 3906 en naar `X` → 3906 | U + I (I: muxed G-adressen, ook end-to-end; muxed contract-adressen alleen op testnet, §7.1) |
 | T04 | Andere functie | `transfer` op `T` | `approve`, `transfer_from`, `burn` op `T` → 3904 | U + I |
 | T05 | Ander token | `transfer` op `T` | U: context met `contract = T2` → 3904. I: `transfer` op `T2` met de agent-rule wordt door de account geweigerd | U + I |
 | T06 | Bedrag | bedrag `1` en `i128::MAX` | bedrag `0`, `-1`, `i128::MIN` → 3905 | U |
@@ -435,7 +435,7 @@ Elke regel krijgt minstens één test die moet **slagen** en één die moet **fa
 ## 7. Open vragen
 
 1. **Muxed contract-adressen (CAP-84) onder SDK 28.** Testnet draait protocol 30. Volgens de SDK-28-doc bestaan muxed contract-adressen niet. Werkt `MuxedAddress::try_from_val` + `.address()` / `.id()` op een `W…`-ontvanger? Zo niet, dan faalt `enforce` dicht met 3904. Dat is veilig, maar zo'n betaling is dan onmogelijk. Testen op testnet vóór v0.1 af is (NOTES open vragen 2, 3, 4).
-2. **Integratie-harness.** Zelf bouwen voor T07, T08, T39-T45 en de I-kant van T01-T05. Overstappen op de `testutils` uit OZ#998 zodra die in een release zit. Aanpak (NOTES §12.5):
+2. **Integratie-harness.** Zelf gebouwd voor T07, T08, T39-T46 en de I-kant van T01-T05. Overstappen op de `testutils` uit OZ#998 zodra die in een release zit. Aanpak (NOTES §12.5):
    - Testmodule `src/test/integration/` met eigen kleine testcontracten: een testaccount (`__check_auth` → `do_check_auth`, plus `impl SmartAccount`), een ed25519-verifier en een wrapper om `spending_limit`. Gebouwd naar het patroon van `@v0.8.0:packages/accounts/src/smart_account/test/auth_entries.rs:35-103` en `examples/multisig-smart-account/spending-limit-policy`. De OZ-voorbeelden zijn alleen `cdylib`, dus niet bruikbaar als dependency.
    - Dev-dependency `ed25519-dalek = "2"` (staat al in Cargo.lock via de testutils van soroban-sdk). Vaste sleutels voor eigenaar en agent.
    - SAC via `env.register_stellar_asset_contract_v2`. Rules via `env.as_contract(&account, || add_context_rule(...))`.

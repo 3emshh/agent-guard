@@ -6,7 +6,7 @@ extern crate std;
 use soroban_sdk::{Bytes, Map};
 use stellar_accounts::smart_account::ContextRuleType;
 
-use super::{bad_signature, code, world, World, BALANCE};
+use super::{auth_failed, bad_signature, code, err_of, world, World, BALANCE};
 
 fn plain_agent_rule(w: &World) -> u32 {
     w.add_rule(ContextRuleType::CallContract(w.token.clone()), None, &[&w.agent], Map::new(&w.env))
@@ -19,7 +19,7 @@ fn smoke_real_signature_transfers() {
     let x = w.new_address();
 
     assert_eq!(w.check(&[rule], &[&w.agent], &[w.transfer(&x, 10)]), Ok(()));
-    assert!(w.pay(rule, &x, 10));
+    assert_eq!(w.pay(rule, &x, 10), Ok(()));
     assert_eq!(w.tok.balance(&x), 10);
     assert_eq!(w.tok.balance(&w.account), BALANCE - 10);
 }
@@ -40,7 +40,7 @@ fn smoke_wrong_key_rejected() {
     // End-to-end: the transfer fails and no balance moves.
     let args = soroban_sdk::vec![&w.env, w.account.to_val(), x.to_val(), soroban_sdk::IntoVal::into_val(&10i128, &w.env)];
     w.authorize_by(&w.agent, &w.stranger, rule, &w.token, "transfer", args);
-    assert!(w.tok.try_transfer(&w.account, &x, &10).is_err());
+    assert_eq!(err_of(w.tok.try_transfer(&w.account, &x, &10)), auth_failed());
     assert_eq!(w.tok.balance(&x), 0);
 }
 

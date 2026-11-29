@@ -729,6 +729,16 @@ Gevonden bij het groen krijgen van laag U. Geen van beide raakt de contractlogic
 - De account is dan de directe aanroeper van de policy. De harness zet rules en policies dus op zonder `mock_all_auths`; alleen het minten van de SAC gebruikt `mock_all_auths`, daarna `set_auths(&[])`.
 - T46 laat de echte route zien: de eigenaar tekent `add_policy` op de account met een echte handtekening.
 
+**6. Een geslaagde `check()` laat state staan.**
+- `try_invoke_contract_check_auth` draait `__check_auth` als gewone call; bij succes wordt niets teruggedraaid (`soroban-sdk-28.0.0/src/env.rs:1793-1795`, gezien door de soroban-reviewer).
+- Voor recipient-guard is dat alleen de TTL. Met `spending_limit` op de rule telt elke geslaagde `check` mee in de history, net als een echte betaling (OZ#957). Tests die een limiet asserten, moeten daar rekening mee houden. Dit speelt ook bij het plafond in v0.3 (OZ#908).
+
+**7. End-to-end naar een muxed G-adres vraagt een trustline.**
+- De SAC weigert een betaling naar een G-adres zonder account en trustline met `Error(Contract, #13)` (`TrustlineMissingError`, `soroban-env-host-28.0.2/src/builtin_contracts/contract_error.rs:27`). Auth en `enforce` zijn dan al geslaagd.
+- De harness maakt die entries aan zoals de eigen test van soroban-sdk (`testutils/arbitrary.rs:1811`), via de `#[doc(hidden)]`-API's `Env::host()` en `StellarAssetContract::asset()` (`World::holder`). Daarmee test `t03_muxed_end_to_end` dat de host bij een echte SAC-`transfer` naar muxed `(X, 5)` dezelfde `to` doorgeeft als de zelfgebouwde contexts.
+- Muxed contract-adressen (CAP-84) blijven een testnet-vraag (SPEC §7.1).
+- Een via `set_auths` geweigerde `try_`-call geeft `Error(Context, InvalidAction)` (helper `auth_failed()`), zoals punt 1 voorspelt.
+
 ---
 
 ## Ideeën

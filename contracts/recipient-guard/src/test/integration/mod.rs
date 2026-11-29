@@ -65,7 +65,7 @@ use stellar_accounts::{
     verifiers::{ed25519, Verifier},
 };
 
-use super::{transfer_ctx, DELAY, START};
+use super::{account_address, transfer_ctx, DELAY, START};
 use crate::{Recipient, RecipientGuard, RecipientGuardClient, RecipientGuardParams};
 
 
@@ -201,6 +201,8 @@ pub struct World {
     pub tok: TokenClient<'static>,
     /// A second SAC, never on any rule.
     pub token2: Address,
+    /// The classic asset behind `token`, for trustlines.
+    asset: soroban_sdk::xdr::Asset,
     /// recipient-guard.
     pub policy: Address,
     pub rg: RecipientGuardClient<'static>,
@@ -224,7 +226,8 @@ pub fn world() -> World {
     let threshold = env.register(SimpleThreshold, ());
     let spending = env.register(SpendingLimit, ());
     let issuer = Address::generate(&env);
-    let token = env.register_stellar_asset_contract_v2(issuer.clone()).address();
+    let sac = env.register_stellar_asset_contract_v2(issuer.clone());
+    let (token, asset) = (sac.address(), sac.asset());
     let token2 = env.register_stellar_asset_contract_v2(issuer).address();
 
     // Minting is setup, not under test; afterwards auth is always enforced.
@@ -246,6 +249,7 @@ pub fn world() -> World {
         account,
         token,
         token2,
+        asset,
         policy,
         threshold,
         spending,
@@ -262,6 +266,61 @@ impl World {
 
     pub fn new_address(&self) -> Address {
         Address::generate(&self.env)
+    }
+
+    /// A fresh G address that can receive `token`: account entry plus an
+    /// authorized trustline. Same steps as soroban-sdk's own test
+    /// (`testutils/arbitrary.rs:1811`).
+    /// shortcut: uses the SDK's `#[doc(hidden)]` `Env::host()` and
+    /// `StellarAssetContract::asset()`; switch when the SDK offers a trustline helper.
+    pub fn holder(&self) -> Address {
+        use soroban_sdk::xdr::{
+            AccountEntry, AccountEntryExt, Asset, LedgerEntry, LedgerEntryData, LedgerEntryExt,
+            LedgerKey, LedgerKeyAccount, LedgerKeyTrustLine, ScAddress, SequenceNumber, Thresholds,
+            TrustLineAsset, TrustLineEntry, TrustLineEntryExt, TrustLineFlags,
+        };
+        use std::rc::Rc;
+
+        let address = account_address(&self.env);
+        let ScAddress::Account(account_id) = ScAddress::from(&address) else {
+            panic!("not an account address")
+        };
+        let add = |key: LedgerKey, data: LedgerEntryData| {
+            let entry = LedgerEntry { data, last_modified_ledger_seq: 0, ext: LedgerEntryExt::V0 };
+            self.env.host().add_ledger_entry(&Rc::new(key), &Rc::new(entry), None).unwrap();
+        };
+        add(
+            LedgerKey::Account(LedgerKeyAccount { account_id: account_id.clone() }),
+            LedgerEntryData::Account(AccountEntry {
+                account_id: account_id.clone(),
+                balance: 0,
+                flags: 0,
+                home_domain: Default::default(),
+                inflation_dest: None,
+                num_sub_entries: 0,
+                seq_num: SequenceNumber(0),
+                thresholds: Thresholds([1; 4]),
+                signers: VecM::default(),
+                ext: AccountEntryExt::V0,
+            }),
+        );
+        let asset = match self.asset.clone() {
+            Asset::Native => TrustLineAsset::Native,
+            Asset::CreditAlphanum4(a) => TrustLineAsset::CreditAlphanum4(a),
+            Asset::CreditAlphanum12(a) => TrustLineAsset::CreditAlphanum12(a),
+        };
+        add(
+            LedgerKey::Trustline(LedgerKeyTrustLine { account_id: account_id.clone(), asset: asset.clone() }),
+            LedgerEntryData::Trustline(TrustLineEntry {
+                account_id,
+                asset,
+                balance: 0,
+                limit: i64::MAX,
+                flags: TrustLineFlags::AuthorizedFlag as u32,
+                ext: TrustLineEntryExt::V0,
+            }),
+        );
+        address
     }
 
     // ----- rules (setup, as the account itself, no signatures) -----
@@ -439,13 +498,18 @@ impl World {
         r.policy_ids.get_unchecked(r.policies.first_index_of(&self.policy).unwrap())
     }
 
-    /// The agent pays `to` end-to-end under `rule`; returns whether it succeeded.
-    pub fn pay(&self, rule: u32, to: impl Into<MuxedAddress>, amount: i128) -> bool {
+    /// The agent pays `to` end-to-end under `rule`. On failure: the error the
+    /// caller sees (for a rejected `__check_auth` always `auth_failed()`).
+    pub fn pay(&self, rule: u32, to: impl Into<MuxedAddress>, amount: i128) -> Result<(), Error> {
         let to: MuxedAddress = to.into();
         let env = &self.env;
         let args = vec![env, self.account.into_val(env), to.into_val(env), amount.into_val(env)];
         self.authorize(&self.agent, rule, &self.token, "transfer", args);
-        self.tok.try_transfer(&self.account, &to, &amount).is_ok()
+        match self.tok.try_transfer(&self.account, &to, &amount) {
+            Ok(_) => Ok(()),
+            Err(Ok(e)) => Err(e),
+            Err(Err(e)) => panic!("transfer invoke error: {e:?}"),
+        }
     }
 }
 
@@ -507,4 +571,22 @@ pub fn bad_signature() -> Error {
         soroban_sdk::xdr::ScErrorType::Crypto,
         soroban_sdk::xdr::ScErrorCode::InvalidInput,
     )
+}
+
+/// What a caller sees when `__check_auth` rejects a `require_auth` in an
+/// end-to-end `try_` call: the host narrows it to one generic error; the real
+/// code is only in the diagnostic log (NOTES §12.5, §12.8).
+pub fn auth_failed() -> Error {
+    Error::from_type_and_code(
+        soroban_sdk::xdr::ScErrorType::Context,
+        soroban_sdk::xdr::ScErrorCode::InvalidAction,
+    )
+}
+
+/// The `Error` of a failed `try_` call; panics if the call succeeded.
+pub fn err_of<T: core::fmt::Debug, E: core::fmt::Debug>(res: Result<T, Result<Error, E>>) -> Error {
+    match res {
+        Err(Ok(e)) => e,
+        other => panic!("expected an Error, got {other:?}"),
+    }
 }
