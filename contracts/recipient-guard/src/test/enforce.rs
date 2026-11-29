@@ -421,6 +421,21 @@ fn t18_enforce_without_account_auth_rejected() {
     s.enforce(RULE, &s.transfer(&x, 10));
 }
 
+// Check 1 before check 2.
+#[test]
+#[should_panic(expected = "Error(Auth, InvalidAction)")]
+fn t21_auth_checked_before_empty_signers() {
+    let s = setup_strict();
+    let x = Address::generate(&s.env);
+    let params = s.params(DELAY, &[plain(&x)]);
+    let rule = s.rule(RULE);
+    s.mock_auth(&s.account, "install", (params.clone(), rule.clone(), s.account.clone()).into_val(&s.env));
+    s.client.install(&params, &rule, &s.account);
+
+    s.env.mock_auths(&[]);
+    s.client.enforce(&s.transfer(&x, 10), &Vec::new(&s.env), &rule, &s.account);
+}
+
 // ---------- T19: context type ----------
 
 #[test]

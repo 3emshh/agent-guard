@@ -700,8 +700,8 @@ Gevonden bij het groen krijgen van laag U. Geen van beide raakt de contractlogic
 **1. Een authfout via `try_` wordt `Error(Context, InvalidAction)`.**
 - Een `client.try_*`-aanroep loopt via `Host::try_call`. Die geeft contractfouten door, maar maakt van elke andere herstelbare fout één generieke fout: "Narrow all the remaining host errors down to a single error type" (`soroban-env-host-28.0.2/src/host.rs:2553-2575`).
 - Een ontbrekende `require_auth` (`Error(Auth, InvalidAction)`) komt in een `try_`-resultaat dus binnen als `Error(Context, InvalidAction)`. Dat is dezelfde fout als bij elke andere host-trap, ook `unimplemented!()`. Een assertie daarop zegt niet dat de oorzaak auth was.
-- Een aanroep zonder `try_` panickt wel met de echte fout (`HostError: Error(Auth, InvalidAction)`). Nagekeken met een wegwerptest buiten de repo.
-- Gevolg: de auth-tests (T11, T12, T18, T27, T28, T31) gebruiken `#[should_panic(expected = "Error(Auth, InvalidAction)")]`. `t12_uninstall_without_auth_keeps_storage` gebruikt nog wel `try_`, en controleert alleen dat de call faalt en dat de lijst daarna volledig bestaat. De helper `assert_auth_err` is verwijderd.
+- Een aanroep zonder `try_` panickt wel met de echte fout (`HostError: Error(Auth, InvalidAction)`). Nagekeken met probe-tests in een kopie buiten de repo. Die kopie deelde `target/` met de repo, waardoor één `cargo test` in de repo de verouderde testbinary met de probes draaide en vijf `probe_*.json`-snapshots in `test_snapshots/` achterliet (gitignored, inmiddels verwijderd). Les: een wegwerpkopie krijgt een eigen `CARGO_TARGET_DIR`.
+- Gevolg: de auth-tests (T11, T12, T18, T21, T27, T28, T31, T33) gebruiken `#[should_panic(expected = "Error(Auth, InvalidAction)")]`. `t12_uninstall_without_auth_keeps_storage` gebruikt nog wel `try_`, en controleert alleen dat de call faalt en dat de lijst daarna volledig bestaat. De helper `assert_auth_err` is verwijderd.
 - Niet te verwarren met 12.5: daar gaat het om `__check_auth` via `set_auths` in laag I.
 
 **2. Ledgers vlak onder `u32::MAX` lopen in de testhost zelf over.**
@@ -714,6 +714,10 @@ Gevonden bij het groen krijgen van laag U. Geen van beide raakt de contractlogic
 ---
 
 ## Ideeën
+
+### Reviewfase: cargo-mutants
+
+`cargo-mutants` draaien op `contract.rs` om te controleren of de tests echt falen als een controle wegvalt, omgedraaid wordt of van plaats wisselt. Aanleiding: de volgordetests van 2026-11-30 (T21, T22, T24, T25, T30, T33) zijn alleen geslaagd tegen correcte code; dat ze een omgedraaide volgorde vangen, volgt uit de verwachte foutcodes maar is niet gedraaid. Elke overlevende mutant wijst op een ontbrekende of te zwakke test. Nog niet geprobeerd: of cargo-mutants werkt met de `testutils`-feature van soroban-sdk en de workspace-opzet.
 
 ### v0.4: controle-tool voor de rules van een account
 

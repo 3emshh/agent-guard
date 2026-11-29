@@ -286,6 +286,15 @@ fn t30_add_when_full_rejected() {
     assert_contract_err(s.client.try_add_recipient(&s.account, &RULE, &extra), E::TooManyRecipients);
 }
 
+// add_recipient step 1 before step 2.
+#[test]
+fn t30_already_listed_checked_before_full() {
+    let s = setup();
+    let list = recipients(&s.env, MAX_RECIPIENTS);
+    s.install(RULE, &list);
+    assert_contract_err(s.client.try_add_recipient(&s.account, &RULE, &list[0]), E::RecipientAlreadyListed);
+}
+
 // ---------- T31: remove in both states ----------
 
 #[test]
@@ -411,6 +420,15 @@ fn t33_remove_without_install_rejected() {
     let s = setup();
     let x = Address::generate(&s.env);
     assert_contract_err(s.client.try_remove_recipient(&s.account, &RULE, &plain(&x)), E::NotInstalled);
+}
+
+// Authorization before the installed check: no auth and no install gives the auth error, not 3900.
+#[test]
+#[should_panic(expected = "Error(Auth, InvalidAction)")]
+fn t33_add_auth_checked_before_not_installed() {
+    let s = setup_strict();
+    let x = Address::generate(&s.env);
+    s.client.add_recipient(&s.account, &RULE, &plain(&x));
 }
 
 // ---------- T34: overflow ----------

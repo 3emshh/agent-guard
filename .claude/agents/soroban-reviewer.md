@@ -74,7 +74,7 @@ You review the Soroban policy contract `recipient-guard` (OpenZeppelin smart acc
 34. `enforce` sees the authorized call, not the execution (OZ#908). Any future counter or cap must account for this.
 
 ### F. Tests (SPEC §6)
-35. Every rule has a passing and a failing test; failing tests assert the exact error code via `assert_contract_err` / `assert_auth_err`.
+35. Every rule has a passing and a failing test; failing tests assert the exact error code via `assert_contract_err`, and auth failures via a non-`try_` call with `#[should_panic(expected = "Error(Auth, InvalidAction)")]` (a `try_` call only sees `Error(Context, InvalidAction)`, NOTES §12.8).
 36. Tests are never weakened: no removed assertions, no loosened expected codes, no `#[ignore]`, no `should_panic` without the code.
 37. Muxed tests use real `MuxedAddress` values, not plain `Address`.
 

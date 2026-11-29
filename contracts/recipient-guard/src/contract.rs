@@ -157,7 +157,9 @@ impl Policy for RecipientGuard {
         }
         let now = e.ledger().sequence();
         let mut recipients = Map::new(e);
-        for recipient in install_params.recipients.iter() {
+        // `try_iter`: the SDK decodes Vec elements lazily; `iter()` would trap on a bad one.
+        for recipient in install_params.recipients.try_iter() {
+            let recipient = recipient.unwrap_or_else(|_| fail(e, RecipientGuardError::NotAllowed));
             if recipients.contains_key(recipient.clone()) {
                 fail(e, RecipientGuardError::DuplicateRecipient);
             }

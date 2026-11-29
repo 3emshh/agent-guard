@@ -1,6 +1,6 @@
 //! `install`: T22-T27.
 
-use soroban_sdk::{Address, BytesN, IntoVal};
+use soroban_sdk::{Address, BytesN, IntoVal, Map};
 use stellar_accounts::smart_account::ContextRuleType;
 
 use super::*;
@@ -61,6 +61,16 @@ fn t22_rule_type_checked_before_target() {
     assert_contract_err(res, E::OnlyCallContractAllowed);
 }
 
+// Install step 2 before step 3.
+#[test]
+fn t22_target_checked_before_already_installed() {
+    let s = setup();
+    s.install(RULE, &[]);
+    let rule = s.rule_of_type(RULE, ContextRuleType::CallContract(s.account.clone()));
+    let res = s.client.try_install(&s.params(DELAY, &[]), &rule, &s.account);
+    assert_contract_err(res, E::InvalidRuleTarget);
+}
+
 // ---------- T23: double install ----------
 
 #[test]
@@ -118,6 +128,15 @@ fn t24_delay_above_max_rejected() {
     assert_contract_err(res, E::InvalidDelay);
 }
 
+// Install step 4 before step 5.
+#[test]
+fn t24_delay_checked_before_length() {
+    let s = setup();
+    let list = recipients(&s.env, MAX_RECIPIENTS + 1);
+    let res = s.client.try_install(&s.params(0, &list), &s.rule(RULE), &s.account);
+    assert_contract_err(res, E::InvalidDelay);
+}
+
 // ---------- T25: start list ----------
 
 #[test]
@@ -159,6 +178,38 @@ fn t25_duplicate_rejected() {
     let x = Address::generate(&s.env);
     let res = s.client.try_install(&s.params(DELAY, &[plain(&x), plain(&x)]), &s.rule(RULE), &s.account);
     assert_contract_err(res, E::DuplicateRecipient);
+}
+
+// Install step 5 before step 6.
+#[test]
+fn t25_length_checked_before_duplicates() {
+    let s = setup();
+    let mut list = recipients(&s.env, MAX_RECIPIENTS);
+    list.push(list[0].clone());
+    let res = s.client.try_install(&s.params(DELAY, &list), &s.rule(RULE), &s.account);
+    assert_contract_err(res, E::TooManyRecipients);
+}
+
+// SPEC §5: a start-list element that does not decode as `Recipient` is a
+// contract error, not a host trap. The SDK only checks that `recipients` is a
+// Vec; its elements are decoded while iterating.
+#[test]
+fn t25_malformed_start_list_element_rejected() {
+    let s = setup();
+    let env = &s.env;
+    let params: Map<Symbol, Val> = Map::from_array(
+        env,
+        [
+            (Symbol::new(env, "delay_ledgers"), DELAY.into_val(env)),
+            (Symbol::new(env, "recipients"), vec![env, 1u32].into_val(env)),
+        ],
+    );
+    let res = env.try_invoke_contract::<(), Error>(
+        &s.policy,
+        &Symbol::new(env, "install"),
+        vec![env, params.into_val(env), s.rule(RULE).into_val(env), s.account.into_val(env)],
+    );
+    assert_contract_err(res, E::NotAllowed);
 }
 
 // ---------- T26: start list active immediately ----------

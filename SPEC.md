@@ -209,7 +209,7 @@ Een ontvanger is **actief** als `e.ledger().sequence() >= active_from`. Op ledge
   3. Er mag nog geen data zijn voor `(smart_account, context_rule.id)`, anders `AlreadyInstalled` (3901).
   4. `1 <= delay_ledgers <= MAX_DELAY_LEDGERS`, anders `InvalidDelay` (3910).
   5. `recipients.len() <= MAX_RECIPIENTS`, anders `TooManyRecipients` (3911).
-  6. Geen dubbele `Recipient` in de startlijst, anders `DuplicateRecipient` (3912).
+  6. Per element van de startlijst, in volgorde: eerst decoderen als `Recipient`, anders `NotAllowed` (3904); dan geen dubbele, anders `DuplicateRecipient` (3912). Het eerste element dat faalt, bepaalt de fout: `[X, X, <geen Recipient>]` geeft 3912, `[<geen Recipient>, X, X]` geeft 3904.
   7. Elke ontvanger krijgt `active_from = e.ledger().sequence()`, en is dus meteen actief.
   8. Opslaan en TTL zetten. Een lege startlijst is toegestaan. Met een lege lijst wordt elke transfer geweigerd (`RecipientNotAllowed`, 3906). Een toestand "geen lijst = alles mag" bestaat niet.
 - **Event:** `RecipientGuardInstalled`.
@@ -277,6 +277,7 @@ pub struct RecipientGuardData {
 ```
 
 - **Persistent** storage, **één entry** per `(smart_account, context_rule_id)`. Zo zijn accounts en rules volledig van elkaar gescheiden, net als bij spending_limit (`@v0.8.0:.../spending_limit.rs:143-148`).
+- De sleutelnaam `AccountContext(Address, u32)` is bewust gelijk aan die van de OZ-policies (`spending_limit`, `simple_threshold`, `weighted_threshold`), en heeft dus dezelfde XDR-vorm. Dat is veilig zolang recipient-guard een eigen contract met eigen opslag is; voeg je hem ooit samen met OZ-policycode in één contract, dan moet de sleutel een andere naam krijgen.
 - Eén entry in plaats van één per ontvanger, omdat:
   - `uninstall` dan één entry wist, zonder aparte index;
   - lijst opvragen één read is;
@@ -316,7 +317,7 @@ Alle events gebruiken `#[contractevent]` en hebben `smart_account` en `context_r
 
 `#[contracterror] #[repr(u32)] pub enum RecipientGuardError`, in de range 3900–3999 die gereserveerd is voor externe policies (`@v0.8.0:Architecture.md:261-266`).
 
-Elke fout gaat via `panic_with_error!` met een `RecipientGuardError`. Geen `panic!`, `unwrap()`, `expect()` of `assert!` op invoer of opgeslagen data. Een decodeerfout wordt dus altijd een foutcode uit deze tabel, nooit een host-trap (Veridise "Write fuzzable Soroban contracts"; Scout `unsafe-unwrap`, `unsafe-expect`, `avoid-panic-error`, NOTES §12.4).
+Elke fout gaat via `panic_with_error!` met een `RecipientGuardError`. Geen `panic!`, `unwrap()`, `expect()` of `assert!` op invoer of opgeslagen data. Een decodeerfout wordt dus altijd een foutcode uit deze tabel, nooit een host-trap. Dat geldt ook voor de elementen van `recipients` in `install`: de SDK controleert bij het decoderen van de parameters alleen dat het een `Vec` is, dus `install` leest de elementen met `try_iter` en geeft bij een element dat geen `Recipient` is `NotAllowed` (3904). Uitzondering: de argumenten zelf (zoals `recipient` in `add_recipient`) decodeert de SDK vóór onze code draait; een ongeldig argument faalt daar met een host-fout (Veridise "Write fuzzable Soroban contracts"; Scout `unsafe-unwrap`, `unsafe-expect`, `avoid-panic-error`, NOTES §12.4).
 
 | Code | Naam | Betekenis |
 |---|---|---|
@@ -324,7 +325,7 @@ Elke fout gaat via `panic_with_error!` met een `RecipientGuardError`. Geen `pani
 | 3901 | `AlreadyInstalled` | Tweede install op dezelfde account en rule |
 | 3902 | `OnlyCallContractAllowed` | Install op een rule die geen `CallContract` is |
 | 3903 | `NoSigners` | `authenticated_signers` is leeg |
-| 3904 | `NotAllowed` | Verkeerde context, contract, functie, aantal args, `from`, of args die niet decoderen |
+| 3904 | `NotAllowed` | Verkeerde context, contract, functie, aantal args, `from`, of args die niet decoderen; een element van de startlijst dat geen `Recipient` is |
 | 3905 | `InvalidAmount` | Bedrag ≤ 0 |
 | 3906 | `RecipientNotAllowed` | Ontvanger staat niet (exact) op de lijst |
 | 3907 | `RecipientPending` | Ontvanger staat op de lijst maar is nog niet actief |
@@ -380,16 +381,16 @@ Elke regel krijgt minstens één test die moet **slagen** en één die moet **fa
 | T18 | Auth van de account | `enforce` met auth van `A` | `enforce` zonder auth van `A` → authfout | U |
 | T19 | Contexttype | `Context::Contract` | `Context::CreateContractHostFn` / `CreateContractWithCtorHostFn` → 3904; `enforce` met een `context_rule` van type `Default` (controle 4) → 3904 | U |
 | T20 | Vorm van de args | 3 args met juiste types | 2 args, 4 args → 3904; `to` is een `i128` → 3904; `amount` is een `Address` → 3904; `from` is geen `Address` → 3904 | U |
-| T21 | Volgorde van controles | — | Lege signers én onbekende ontvanger → 3903 (niet 3906); `approve` met bedrag 0 → 3904 (niet 3905); lege signers zonder install → 3903 (niet 3900); `approve` zonder install → 3900 (niet 3904); bedrag 0 naar onbekende ontvanger → 3905 (niet 3906); bedrag 0 met `to` als `i128` → 3905 (niet 3904) | U |
+| T21 | Volgorde van controles | — | Lege signers én onbekende ontvanger → 3903 (niet 3906); `approve` met bedrag 0 → 3904 (niet 3905); lege signers zonder install → 3903 (niet 3900); `approve` zonder install → 3900 (niet 3904); bedrag 0 naar onbekende ontvanger → 3905 (niet 3906); bedrag 0 met `to` als `i128` → 3905 (niet 3904); zonder auth van `A` met lege signers → authfout (niet 3903) | U |
 
 ### 6.3 Install
 
 | ID | Regel | Moet slagen | Moet falen | Laag |
 |---|---|---|---|---|
-| T22 | Rule-type | Install op `CallContract(T)` | Install op `Default` en `CreateContract` → 3902; install op `CallContract(A)` (de account zelf) en op `CallContract(<recipient-guard>)` → 3914; `Default`-rule op al geïnstalleerde `(A, R)` met `delay = 0` → 3902 (niet 3901 of 3910) | U |
+| T22 | Rule-type | Install op `CallContract(T)` | Install op `Default` en `CreateContract` → 3902; install op `CallContract(A)` (de account zelf) en op `CallContract(<recipient-guard>)` → 3914; `Default`-rule op al geïnstalleerde `(A, R)` met `delay = 0` → 3902 (niet 3901 of 3910); `CallContract(A)` op al geïnstalleerde `(A, R)` → 3914 (niet 3901) | U |
 | T23 | Dubbele install | Eerste install | Tweede install op `(A, R)` → 3901; tweede install met `delay = 0` → 3901 (niet 3910) | U |
-| T24 | Wachttijd | `delay = 1` en `delay = 518_400` | `delay = 0` en `delay = 518_401` → 3910 | U |
-| T25 | Startlijst | Lege lijst; 20 unieke ontvangers; `(X, None)` en `(X, Some(5))` samen | Dubbele `(X, None)` → 3912; lege lijst: `transfer` naar elk adres → 3906 | U |
+| T24 | Wachttijd | `delay = 1` en `delay = 518_400` | `delay = 0` en `delay = 518_401` → 3910; `delay = 0` met 21 ontvangers → 3910 (niet 3911) | U |
+| T25 | Startlijst | Lege lijst; 20 unieke ontvangers; `(X, None)` en `(X, Some(5))` samen | Dubbele `(X, None)` → 3912; lege lijst: `transfer` naar elk adres → 3906; 21 ontvangers met een dubbele → 3911 (niet 3912); een element dat geen `Recipient` is → 3904 | U |
 | T26 | Startlijst meteen actief | `transfer` naar startontvanger op de install-ledger | — (falende kant gedekt door T02) | U |
 | T27 | Auth bij install | Install met auth van `A` | Install zonder auth van `A` → authfout | U |
 
@@ -399,10 +400,10 @@ Elke regel krijgt minstens één test die moet **slagen** en één die moet **fa
 |---|---|---|---|---|
 | T28 | Toevoegen | `add_recipient` met auth: status `Pending(s + delay)` | Zonder auth → authfout; `X` al wachtend of actief → 3908 | U |
 | T29 | Opnieuw toevoegen | Na `remove` (van een actieve of wachtende ontvanger): opnieuw toevoegen, nieuwe wachttijd vanaf nu | Transfer vóór de nieuwe `active_from` → 3907 | U |
-| T30 | Ruimte na verwijderen | Lijst vol (20), `remove`, dan `add` slaagt | Lijst vol, `add` → 3911 | U |
+| T30 | Ruimte na verwijderen | Lijst vol (20), `remove`, dan `add` slaagt | Lijst vol, `add` → 3911; lijst vol, `add` van een ontvanger die er al op staat → 3908 (niet 3911) | U |
 | T31 | Verwijderen in beide toestanden | `remove_recipient` op actieve `X` (event `previous_status = Active`) en op wachtende `Y` (event `previous_status = Pending(active_from)`); daarna transfer naar `X` en `Y` → 3906 | Onbekend → 3909; twee keer dezelfde verwijderen → tweede keer 3909; zonder auth → authfout | U |
 | T32 | Verwijderen rond `active_from` | Op ledger `active_from - 1`: remove slaagt, `previous_status = Pending(active_from)`. Op ledger `active_from` zelf: remove slaagt, `previous_status = Active`. Daarna in beide gevallen transfer → 3906 | — (geen toestandsfout mogelijk behalve 3909, gedekt door T31) | U |
-| T33 | Beheer zonder install | — | `add_recipient`, `remove_recipient` op niet-geïnstalleerde `(A, R)` → 3900 | U |
+| T33 | Beheer zonder install | — | `add_recipient`, `remove_recipient` op niet-geïnstalleerde `(A, R)` → 3900; `add_recipient` zonder auth en zonder install → authfout (niet 3900) | U |
 | T34 | Overflow | `add_recipient` bij normale `sequence` | `delay = 518_400`, `add_recipient` op `sequence = u32::MAX - 10_000` (`sequence + delay` loopt over) → 3913. De testhost heeft daarvoor een verlaagde `max_entry_ttl` nodig (NOTES §12.8) | U |
 
 ### 6.5 Leesfuncties, events en TTL
