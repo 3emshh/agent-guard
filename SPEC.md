@@ -1,6 +1,6 @@
 # SPEC: recipient-guard v0.1
 
-Status: concept, 2026-11-29. Logica en laag-U-tests staan er; alle laag-U-tests zijn groen. Laag-I-tests nog niet. Niet geaudit.
+Status: concept, 2026-11-30. Logica, laag-U- en laag-I-tests staan er; alle tests zijn groen. Niet geaudit.
 Basis: `stellar-accounts = "=0.8.0"`, `soroban-sdk = "=28.0.0"` (zie NOTES.md, "Beslissingen").
 Verwijzingen als `st:327-352` en `@v0.8.0:...` volgen de notatie uit NOTES.md.
 
@@ -428,6 +428,7 @@ Elke regel krijgt minstens één test die moet **slagen** en één die moet **fa
 | T44 | Na `remove_policy` (integrator-eis 6) | Karakterisering. Na `remove_policy(recipient-guard)` op de agent-rule: agent betaalt naar `Y` (niet op de oude lijst) en doet `approve` → beide slagen | Vóór `remove_policy`: transfer naar `Y` → 3906, `approve` → 3904 | I |
 | T45 | Rule-ID's worden niet hergebruikt | Na `remove_context_rule(R1)` krijgt een nieuwe rule een ID ≠ `R1` | `enforce` en leesfuncties op het nieuwe ID vóór install → 3900 | I |
 | T41 | Samen met `spending_limit` op dezelfde rule | `add_recipient` en `remove_recipient` laten de history van `spending_limit` ongemoeid; transfer onder de limiet naar actieve ontvanger slaagt | Transfer boven de limiet naar actieve ontvanger → `SpendingLimitExceeded` (3221); transfer onder de limiet naar `Y` (niet op lijst) → 3906 | I |
+| T46 | Echte installatie via de admin-rule | De eigenaar tekent `add_policy(R, recipient-guard, params)` end-to-end via de admin-rule met een echte handtekening (geen `as_contract`); daarna slaagt een transfer naar `X` | Daarna transfer naar `Y` (niet op lijst) → 3906 | I |
 
 ---
 
@@ -435,12 +436,12 @@ Elke regel krijgt minstens één test die moet **slagen** en één die moet **fa
 
 1. **Muxed contract-adressen (CAP-84) onder SDK 28.** Testnet draait protocol 30. Volgens de SDK-28-doc bestaan muxed contract-adressen niet. Werkt `MuxedAddress::try_from_val` + `.address()` / `.id()` op een `W…`-ontvanger? Zo niet, dan faalt `enforce` dicht met 3904. Dat is veilig, maar zo'n betaling is dan onmogelijk. Testen op testnet vóór v0.1 af is (NOTES open vragen 2, 3, 4).
 2. **Integratie-harness.** Zelf bouwen voor T07, T08, T39-T45 en de I-kant van T01-T05. Overstappen op de `testutils` uit OZ#998 zodra die in een release zit. Aanpak (NOTES §12.5):
-   - Nieuwe module `src/test/integration.rs` met eigen kleine testcontracten: een testaccount (`__check_auth` → `do_check_auth`, plus `impl SmartAccount`), een ed25519-verifier en een wrapper om `spending_limit`. Gebouwd naar het patroon van `@v0.8.0:packages/accounts/src/smart_account/test/auth_entries.rs:35-103` en `examples/multisig-smart-account/spending-limit-policy`. De OZ-voorbeelden zijn alleen `cdylib`, dus niet bruikbaar als dependency.
+   - Testmodule `src/test/integration/` met eigen kleine testcontracten: een testaccount (`__check_auth` → `do_check_auth`, plus `impl SmartAccount`), een ed25519-verifier en een wrapper om `spending_limit`. Gebouwd naar het patroon van `@v0.8.0:packages/accounts/src/smart_account/test/auth_entries.rs:35-103` en `examples/multisig-smart-account/spending-limit-policy`. De OZ-voorbeelden zijn alleen `cdylib`, dus niet bruikbaar als dependency.
    - Dev-dependency `ed25519-dalek = "2"` (staat al in Cargo.lock via de testutils van soroban-sdk). Vaste sleutels voor eigenaar en agent.
    - SAC via `env.register_stellar_asset_contract_v2`. Rules via `env.as_contract(&account, || add_context_rule(...))`.
    - Signeren over de digest `AuthDigestPreimage { account, signature_payload, context_rule_ids }`, niet over de ruwe payload.
    - Licentie: stellar-contracts is MIT. Nemen we code letterlijk over, dan komt de MIT-melding van OpenZeppelin erbij.
-   - Nog niet getest: of `install` binnen `as_contract(&account, …)` zijn `require_auth` haalt. Anders `mock_all_auths` alleen tijdens de setup.
+   - Getest (2026-11-30): `install` binnen `as_contract(&account, …)` haalt zijn `require_auth`, want de account is de directe aanroeper. Volgorde van policies: zie NOTES §12.8, punt 3.
 3. **Event bij elke betaling?** Nu niet, want het token geeft al een event. Heroverwegen als monitoring per rule nodig blijkt.
 4. **Wachttijd wijzigbaar maken (v0.2?).** Verlengen kan meteen. Verkorten moet zelf de oude wachttijd volgen, anders kan een per ongeluk getekende verkorting de bescherming omzeilen.
 5. **Geen plafond in v0.1.** Een gestolen agentsleutel kan het hele saldo naar één actieve ontvanger sturen. Advies in de README: combineer met `spending_limit`. Voor het plafond in v0.3 geldt de kanttekening van OZ#908 (NOTES open vraag 2b).

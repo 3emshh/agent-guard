@@ -711,6 +711,24 @@ Gevonden bij het groen krijgen van laag U. Geen van beide raakt de contractlogic
 - Gevolg voor T34: `sequence + delay` moet overlopen terwijl `sequence + max_entry_ttl` en `sequence + 4095` dat niet doen. De test installeert met `delay = MAX_DELAY_LEDGERS`, zet `max_entry_ttl` op 5000 en roept `add_recipient` aan op `u32::MAX - 10_000`. Zonder `checked_add` faalt de test met een panic in plaats van 3913, dus hij blijft streng.
 - Op het netwerk speelt dit niet: `max_entry_ttl` is daar veel kleiner dan de afstand tot `u32::MAX`.
 
+**3. Volgorde van policies: per adres bij `add_context_rule`, in toevoegvolgorde bij `add_policy` (stap 6, 2026-11-30).**
+- De OZ-docs zeggen: "policies are executed in the order they were added" (https://docs.openzeppelin.com/stellar-contracts/accounts/policies, opgehaald 2026-11-30). Dat klopt maar half.
+- `add_context_rule` krijgt de policies als `Map<Address, Val>`. Een Soroban-`Map` is gesorteerd op sleutel. De rule bewaart ze in die volgorde: `let policies_vec = Vec::from_iter(e, policies.keys());` (`@v0.8.0:packages/accounts/src/smart_account/storage.rs:830`), de policy-ID's in dezelfde volgorde (`:836-837`), en ook `install` loopt in die volgorde (`:865`). Wie bij het aanmaken meerdere policies meegeeft, krijgt dus de adresvolgorde, niet de volgorde waarin hij ze opschreef.
+- `add_policy` voegt achteraan toe: `entry.policy_ids.push_back(policy_id)` (`:1304`).
+- `do_check_auth` roept `enforce` aan in de opgeslagen volgorde (`:676-686`; `get_policies` houdt de volgorde van `policy_ids` aan, `:1588-1596`). De eerste policy die faalt, bepaalt de foutcode.
+- De bron in de crate (`~/.cargo/registry/.../stellar-accounts-0.8.0/src`) is gelijk aan de clone op v0.8.0, op regeleindes na (`diff -r --strip-trailing-cr`).
+- Vastgelegd in de test `policy_order_add_context_rule_sorts_by_address_add_policy_appends`.
+- Gevolg voor de I-tests: de harness maakt de agent-rule met alleen `simple_threshold` en voegt recipient-guard daarna toe met `add_policy`. De volgorde is dan vast: eerst simple_threshold, dan recipient-guard. T08-I test beide volgordes: zonder handtekening geeft de standaard-rule 3202 (simple_threshold faalt eerst), de omgekeerde volgorde 3903.
+- Gevolg voor integrators: wie op volgorde rekent (bijv. "goedkope controle eerst", zoals de docs aanraden), moet de policies één voor één met `add_policy` toevoegen.
+
+**4. Een verkeerde ed25519-handtekening geeft een host-fout, geen 3003.**
+- `verifiers::ed25519::verify` roept `e.crypto().ed25519_verify(...)` aan en geeft daarna altijd `true` terug (`@v0.8.0:packages/accounts/src/verifiers/ed25519.rs:31-39`). Een ongeldige handtekening laat de host trappen met `Error(Crypto, InvalidInput)`. `ExternalVerificationFailed` (3003) komt alleen van een verifier die `false` teruggeeft.
+- De rooktests asserten daarom `Error(Crypto, InvalidInput)` voor een handtekening van een andere sleutel en voor een handtekening over de ruwe payload.
+
+**5. Open punt uit SPEC §7.2 beantwoord: `install` binnen `as_contract(&account, …)` haalt zijn `require_auth`.**
+- De account is dan de directe aanroeper van de policy. De harness zet rules en policies dus op zonder `mock_all_auths`; alleen het minten van de SAC gebruikt `mock_all_auths`, daarna `set_auths(&[])`.
+- T46 laat de echte route zien: de eigenaar tekent `add_policy` op de account met een echte handtekening.
+
 ---
 
 ## Ideeën

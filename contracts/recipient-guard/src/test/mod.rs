@@ -1,6 +1,6 @@
-//! Layer U (unit) tests from SPEC.md §6. The policy contract is called
+//! Layer U (unit) tests from SPEC.md §6: the policy contract is called
 //! directly; the smart account is a plain test address. Layer I (real
-//! `__check_auth`) comes in a later step.
+//! `__check_auth`) lives in `integration/`.
 
 extern crate std;
 
@@ -20,6 +20,7 @@ use crate::{
 };
 
 mod enforce;
+mod integration;
 mod install;
 mod manage;
 mod misc;
