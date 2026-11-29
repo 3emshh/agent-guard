@@ -10,7 +10,6 @@ use soroban_sdk::{
     auth::{Context, ContractContext},
     testutils::{Address as _, Ledger, MockAuth, MockAuthInvoke, MuxedAddress as _},
     vec,
-    xdr::{ScErrorCode, ScErrorType},
     Address, Bytes, Env, Error, IntoVal, MuxedAddress, String, Symbol, Val, Vec,
 };
 use stellar_accounts::smart_account::{ContextRule, ContextRuleType, Signer};
@@ -219,14 +218,5 @@ pub fn assert_contract_err<T: Debug, E: Debug>(
     match res {
         Err(Ok(err)) => assert_eq!(err, Error::from(expected), "wrong error"),
         other => panic!("expected {expected:?} ({}), got {other:?}", expected as u32),
-    }
-}
-
-/// Assert a `try_*` call failed on a missing `require_auth`.
-pub fn assert_auth_err<T: Debug, E: Debug>(res: Result<T, Result<Error, E>>) {
-    let auth = Error::from_type_and_code(ScErrorType::Auth, ScErrorCode::InvalidAction);
-    match res {
-        Err(Ok(err)) => assert_eq!(err, auth, "expected auth error"),
-        other => panic!("expected auth error, got {other:?}"),
     }
 }

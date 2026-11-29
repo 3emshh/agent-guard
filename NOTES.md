@@ -693,6 +693,24 @@ Bronnen (alleen gelezen):
 | N-15 | SPEC §3.4 `install` | Overwegen: `install` weigert `CallContract(smart_account)` en `CallContract(<recipient-guard>)`. Op zo'n rule weigert `enforce` elke context, want geen enkele functie van de account of van recipient-guard heet `transfer` (controle 6 → 3904). Staat recipient-guard per ongeluk op de enige admin-rule, dan zit het account op slot. Nieuwe foutcode of hergebruik 3902. Test in T22 | OZ v0.8.0 trust assumptions p.10-11; Halborn-2026 §7.1 |
 | N-16 | README / monitoring | Een `PolicyRemoved` zonder `RecipientGuardUninstalled` in dezelfde transactie betekent een wees-entry. Monitoring hierop wijzen | Halborn-2025 §8.7; NOTES §2 |
 
+### 12.8 Beperkingen van de SDK-28-testhost (stap 5, 2026-11-29)
+
+Gevonden bij het groen krijgen van laag U. Geen van beide raakt de contractlogica; het gaat om wat een unittest kan zien.
+
+**1. Een authfout via `try_` wordt `Error(Context, InvalidAction)`.**
+- Een `client.try_*`-aanroep loopt via `Host::try_call`. Die geeft contractfouten door, maar maakt van elke andere herstelbare fout één generieke fout: "Narrow all the remaining host errors down to a single error type" (`soroban-env-host-28.0.2/src/host.rs:2553-2575`).
+- Een ontbrekende `require_auth` (`Error(Auth, InvalidAction)`) komt in een `try_`-resultaat dus binnen als `Error(Context, InvalidAction)`. Dat is dezelfde fout als bij elke andere host-trap, ook `unimplemented!()`. Een assertie daarop zegt niet dat de oorzaak auth was.
+- Een aanroep zonder `try_` panickt wel met de echte fout (`HostError: Error(Auth, InvalidAction)`). Nagekeken met een wegwerptest buiten de repo.
+- Gevolg: de auth-tests (T11, T12, T18, T27, T28, T31) gebruiken `#[should_panic(expected = "Error(Auth, InvalidAction)")]`. `t12_uninstall_without_auth_keeps_storage` gebruikt nog wel `try_`, en controleert alleen dat de call faalt en dat de lijst daarna volledig bestaat. De helper `assert_auth_err` is verwijderd.
+- Niet te verwarren met 12.5: daar gaat het om `__check_auth` via `set_auths` in laag I.
+
+**2. Ledgers vlak onder `u32::MAX` lopen in de testhost zelf over.**
+- Standaardwaarden: `min_persistent_entry_ttl = 4096`, `max_entry_ttl = 6_312_000` (`soroban-sdk-28.0.0/src/testutils.rs:303-305`).
+- Een verlopen persistent entry (ook de contract-instance) wordt automatisch hersteld tot `sequence + min_persistent_entry_ttl - 1`. Loopt dat over, dan faalt de call met "persistent entry TTL overflow, ledger is mis-configured" (`soroban-env-host-28.0.2/src/storage.rs:835-842`).
+- `require_auth` onder `mock_all_auths` faalt met `Error(Context, InternalError)` zodra `sequence + max_entry_ttl` overloopt. Vastgesteld door het contract stap voor stap eerder te laten stoppen: vóór `require_auth` kwam 3913, erna de host-fout. De precieze regel in de host is niet opgezocht.
+- Gevolg voor T34: `sequence + delay` moet overlopen terwijl `sequence + max_entry_ttl` en `sequence + 4095` dat niet doen. De test installeert met `delay = MAX_DELAY_LEDGERS`, zet `max_entry_ttl` op 5000 en roept `add_recipient` aan op `u32::MAX - 10_000`. Zonder `checked_add` faalt de test met een panic in plaats van 3913, dus hij blijft streng.
+- Op het netwerk speelt dit niet: `max_entry_ttl` is daar veel kleiner dan de afstand tot `u32::MAX`.
+
 ---
 
 ## Ideeën

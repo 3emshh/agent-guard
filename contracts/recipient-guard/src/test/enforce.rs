@@ -407,6 +407,7 @@ fn t18_enforce_with_account_auth_allowed() {
 }
 
 #[test]
+#[should_panic(expected = "Error(Auth, InvalidAction)")]
 fn t18_enforce_without_account_auth_rejected() {
     let s = setup_strict();
     let x = Address::generate(&s.env);
@@ -417,7 +418,7 @@ fn t18_enforce_without_account_auth_rejected() {
 
     // No auth mocked for `enforce`.
     s.env.mock_auths(&[]);
-    assert_auth_err(s.try_enforce(RULE, &s.transfer(&x, 10)));
+    s.enforce(RULE, &s.transfer(&x, 10));
 }
 
 // ---------- T19: context type ----------

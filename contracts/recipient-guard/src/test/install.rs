@@ -184,8 +184,8 @@ fn t27_install_with_account_auth_allowed() {
 }
 
 #[test]
+#[should_panic(expected = "Error(Auth, InvalidAction)")]
 fn t27_install_without_account_auth_rejected() {
     let s = setup_strict();
-    let res = s.client.try_install(&s.params(DELAY, &[]), &s.rule(RULE), &s.account);
-    assert_auth_err(res);
+    s.client.install(&s.params(DELAY, &[]), &s.rule(RULE), &s.account);
 }

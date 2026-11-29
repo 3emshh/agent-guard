@@ -1,6 +1,6 @@
 # SPEC: recipient-guard v0.1
 
-Status: concept, 2026-11-29. Skelet en laag-U-tests staan er; de logica is nog `unimplemented!()`, dus alle tests zijn rood. Laag-I-tests nog niet.
+Status: concept, 2026-11-29. Logica en laag-U-tests staan er; alle laag-U-tests zijn groen. Laag-I-tests nog niet. Niet geaudit.
 Basis: `stellar-accounts = "=0.8.0"`, `soroban-sdk = "=28.0.0"` (zie NOTES.md, "Beslissingen").
 Verwijzingen als `st:327-352` en `@v0.8.0:...` volgen de notatie uit NOTES.md.
 
@@ -344,6 +344,7 @@ Elke regel krijgt minstens één test die moet **slagen** en één die moet **fa
 
 **Lagen:**
 - **U (unit):** het policy-contract direct aanroepen in een test-`Env`, met `mock_all_auths` of gerichte `mock_auths`.
+  - **Authfouten** asserten we met een aanroep zonder `try_` en `#[should_panic(expected = "Error(Auth, InvalidAction)")]`. Een `try_`-aanroep ziet bij een authfout alleen `Error(Context, InvalidAction)`, dus daarmee controleren we alleen dát de call faalt en wat er daarna nog in de opslag staat (NOTES §12.8).
 - **I (integratie):** een echte smart account uit stellar-accounts 0.8.0, met de echte `__check_auth`, ed25519-signers en recipient-guard op een `CallContract(token)`-rule. Een SAC als token. stellar-accounts 0.8.0 heeft geen `testutils` en OZ#998 is niet gemerged, dus deze harness bouwen we zelf (patroon: `@v0.8.0:packages/accounts/src/smart_account/test/auth_entries.rs`; aanpak §7.2).
   - **Exacte foutcodes** (3002, 3016, 3221, 3903, 3906, …) asserten we via `env.try_invoke_contract_check_auth`, met een getekende `AuthDigestPreimage`-digest.
   - Een end-to-end-call met `set_auths` geeft bij falen alleen `Error(Auth, InvalidAction)`; de echte code staat dan alleen in de diagnostische log. Die route gebruiken we alleen om saldi te controleren (NOTES §12.5).
@@ -365,7 +366,7 @@ Elke regel krijgt minstens één test die moet **slagen** en één die moet **fa
 | T09 | Scheiding tussen accounts | `X` op lijst van `(A, R)`: transfer vanuit `A` | Zelfde rule-ID, account `B` zonder `X` → 3906 (of 3900 als `B` niet geïnstalleerd is) | U |
 | T10 | Scheiding tussen rules | `X` op `(A, R1)`: transfer via `R1` | `X` niet op `(A, R2)`: transfer via `R2` → 3906 | U |
 | T11 | Scheiding bij beheer | `A` beheert zijn eigen lijst | `add_recipient(B, R, X)` met alleen auth van `A` → authfout | U |
-| T12 | Uninstall | Na uninstall is de opslag weg | Daarna `enforce`, `get_recipients`, `add_recipient` → 3900; tweede uninstall → 3900; uninstall zonder auth van `A` → authfout, de lijst blijft bestaan | U |
+| T12 | Uninstall | Na uninstall is de opslag weg | Daarna `enforce`, `get_recipients`, `add_recipient` → 3900; tweede uninstall → 3900; uninstall zonder auth van `A` → authfout; dezelfde call via `try_` faalt en de lijst en wachttijd zijn daarna volledig intact | U |
 | T13 | Herinstallatie | Herinstall met startlijst `[Y]`: `Y` meteen actief | Oude actieve `X` en oude wachtende `Z` → 3906 na herinstall | U |
 | T14 | Geannuleerde ontvanger | `remove_recipient(X)` tijdens de wachttijd slaagt | `transfer` naar `X` na afloop van de oorspronkelijke wachttijd → 3906 | U |
 | T15 | Maximum ontvangers | 20 ontvangers (startlijst of via add) | 21e via `add_recipient` → 3911; startlijst van 21 → 3911 | U |
@@ -402,7 +403,7 @@ Elke regel krijgt minstens één test die moet **slagen** en één die moet **fa
 | T31 | Verwijderen in beide toestanden | `remove_recipient` op actieve `X` (event `previous_status = Active`) en op wachtende `Y` (event `previous_status = Pending(active_from)`); daarna transfer naar `X` en `Y` → 3906 | Onbekend → 3909; twee keer dezelfde verwijderen → tweede keer 3909; zonder auth → authfout | U |
 | T32 | Verwijderen rond `active_from` | Op ledger `active_from - 1`: remove slaagt, `previous_status = Pending(active_from)`. Op ledger `active_from` zelf: remove slaagt, `previous_status = Active`. Daarna in beide gevallen transfer → 3906 | — (geen toestandsfout mogelijk behalve 3909, gedekt door T31) | U |
 | T33 | Beheer zonder install | — | `add_recipient`, `remove_recipient` op niet-geïnstalleerde `(A, R)` → 3900 | U |
-| T34 | Overflow | `add_recipient` bij normale `sequence` | `sequence` vlak onder `u32::MAX` met `delay` dat erover gaat → 3913 | U |
+| T34 | Overflow | `add_recipient` bij normale `sequence` | `delay = 518_400`, `add_recipient` op `sequence = u32::MAX - 10_000` (`sequence + delay` loopt over) → 3913. De testhost heeft daarvoor een verlaagde `max_entry_ttl` nodig (NOTES §12.8) | U |
 
 ### 6.5 Leesfuncties, events en TTL
 

@@ -15,7 +15,7 @@ Het volledige gedrag, de foutcodes en de testlijst staan in [SPEC.md](SPEC.md).
 
 **In ontwikkeling. Niet geaudit. Niet gebruiken op mainnet of met echte fondsen, alleen op testnet.**
 
-Op dit moment bestaan alleen het skelet en de laag-U-tests. De logica is nog `unimplemented!()`, dus alle tests falen. De integratietests met een echte smart account (laag I) zijn er nog niet.
+De logica is geschreven en alle unittests (laag U) slagen. De integratietests met een echte smart account (laag I) zijn er nog niet.
 
 ## Harde eisen aan de integrator
 

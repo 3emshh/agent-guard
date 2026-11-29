@@ -1,9 +1,9 @@
 //! Management and lifecycle: T11-T15, T28-T34.
 
-use soroban_sdk::{testutils::Events as _, Address, Event, IntoVal};
+use soroban_sdk::{testutils::Events as _, Address, Event, IntoVal, Map};
 
 use super::*;
-use crate::{RecipientGuardError as E, RecipientStatus, MAX_RECIPIENTS, TTL_EXTEND_TO};
+use crate::{RecipientGuardError as E, RecipientStatus, MAX_DELAY_LEDGERS, MAX_RECIPIENTS};
 
 /// Strict-mode install for `account` with its own targeted auth.
 fn install_with_auth(s: &Setup, account: &Address, recipients: &[Recipient]) {
@@ -29,6 +29,7 @@ fn t11_account_manages_own_list_allowed() {
 }
 
 #[test]
+#[should_panic(expected = "Error(Auth, InvalidAction)")]
 fn t11_manage_other_account_list_rejected() {
     let s = setup_strict();
     let x = Address::generate(&s.env);
@@ -36,7 +37,7 @@ fn t11_manage_other_account_list_rejected() {
     install_with_auth(&s, &b, &[]);
     // Only account A authorizes; the call targets B's list.
     s.mock_auth(&s.account, "add_recipient", (b.clone(), RULE, plain(&x)).into_val(&s.env));
-    assert_auth_err(s.client.try_add_recipient(&b, &RULE, &plain(&x)));
+    s.client.add_recipient(&b, &RULE, &plain(&x));
 }
 
 // ---------- T12: uninstall ----------
@@ -72,15 +73,29 @@ fn t12_second_uninstall_rejected() {
 }
 
 #[test]
+#[should_panic(expected = "Error(Auth, InvalidAction)")]
 fn t12_uninstall_without_account_auth_rejected() {
     let s = setup_strict();
     install_with_auth(&s, &s.account, &[]);
     // No auth mocked for `uninstall`.
     s.env.mock_auths(&[]);
-    assert_auth_err(s.client.try_uninstall(&s.rule(RULE), &s.account));
-    let key = s.key(&s.account, RULE);
-    let exists = s.env.as_contract(&s.policy, || s.env.storage().persistent().has(&key));
-    assert!(exists, "list must survive an unauthorized uninstall");
+    s.client.uninstall(&s.rule(RULE), &s.account);
+}
+
+// A `try_` call only sees `Error(Context, InvalidAction)` for an auth failure
+// (host narrows it, NOTES §12.8); the exact code is checked in the test above.
+#[test]
+fn t12_uninstall_without_auth_keeps_storage() {
+    let s = setup_strict();
+    let x = Address::generate(&s.env);
+    install_with_auth(&s, &s.account, &[plain(&x)]);
+    s.env.mock_auths(&[]);
+    assert!(s.client.try_uninstall(&s.rule(RULE), &s.account).is_err());
+
+    let mut expected = Map::new(&s.env);
+    expected.set(plain(&x), START);
+    assert_eq!(s.client.get_recipients(&s.account, &RULE), expected);
+    assert_eq!(s.client.get_delay_ledgers(&s.account, &RULE), DELAY);
 }
 
 #[test]
@@ -192,12 +207,13 @@ fn t28_add_with_auth_is_pending() {
 }
 
 #[test]
+#[should_panic(expected = "Error(Auth, InvalidAction)")]
 fn t28_add_without_auth_rejected() {
     let s = setup_strict();
     let x = Address::generate(&s.env);
     install_with_auth(&s, &s.account, &[]);
     s.env.mock_auths(&[]);
-    assert_auth_err(s.client.try_add_recipient(&s.account, &RULE, &plain(&x)));
+    s.client.add_recipient(&s.account, &RULE, &plain(&x));
 }
 
 #[test]
@@ -327,13 +343,14 @@ fn t31_remove_twice_rejected() {
 }
 
 #[test]
+#[should_panic(expected = "Error(Auth, InvalidAction)")]
 fn t31_remove_without_auth_rejected() {
     // Auth is the subject: no mock for remove_recipient.
     let s = setup_strict();
     let x = Address::generate(&s.env);
     install_with_auth(&s, &s.account, &[plain(&x)]);
     s.env.mock_auths(&[]);
-    assert_auth_err(s.client.try_remove_recipient(&s.account, &RULE, &plain(&x)));
+    s.client.remove_recipient(&s.account, &RULE, &plain(&x));
 }
 
 // ---------- T32: remove around active_from ----------
@@ -414,10 +431,11 @@ fn t34_add_at_normal_sequence_allowed() {
 fn t34_add_overflow_rejected() {
     let s = setup();
     let x = Address::generate(&s.env);
-    // Install as late as the TTL allows (live_until = u32::MAX), then move to a
-    // sequence where `sequence + DELAY` overflows while the entry is still live.
-    s.set_ledger(u32::MAX - TTL_EXTEND_TO);
-    s.install(RULE, &[]);
-    s.set_ledger(u32::MAX - DELAY / 2);
+    s.install_for(&s.account, RULE, MAX_DELAY_LEDGERS, &[]);
+    // Test host limits (NOTES §12.8): auth expires at `sequence + max_entry_ttl` and an
+    // expired entry is restored to `sequence + min_persistent_entry_ttl`; both must stay
+    // below u32::MAX, while `sequence + MAX_DELAY_LEDGERS` overflows.
+    s.env.ledger().set_max_entry_ttl(5_000);
+    s.set_ledger(u32::MAX - 10_000);
     assert_contract_err(s.client.try_add_recipient(&s.account, &RULE, &plain(&x)), E::MathOverflow);
 }
