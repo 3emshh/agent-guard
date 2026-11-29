@@ -34,6 +34,22 @@ fn t22_install_on_create_contract_rule_rejected() {
     assert_contract_err(res, E::OnlyCallContractAllowed);
 }
 
+#[test]
+fn t22_install_on_rule_targeting_account_rejected() {
+    let s = setup();
+    let rule = s.rule_of_type(RULE, ContextRuleType::CallContract(s.account.clone()));
+    let res = s.client.try_install(&s.params(DELAY, &[]), &rule, &s.account);
+    assert_contract_err(res, E::InvalidRuleTarget);
+}
+
+#[test]
+fn t22_install_on_rule_targeting_policy_rejected() {
+    let s = setup();
+    let rule = s.rule_of_type(RULE, ContextRuleType::CallContract(s.policy.clone()));
+    let res = s.client.try_install(&s.params(DELAY, &[]), &rule, &s.account);
+    assert_contract_err(res, E::InvalidRuleTarget);
+}
+
 // ---------- T23: double install ----------
 
 #[test]

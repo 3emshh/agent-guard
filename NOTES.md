@@ -443,7 +443,7 @@ Gevolg voor recipient-guard:
 Drie verschillen met Crossmint die we hard kunnen maken:
 
 1. **Wachttijd voor nieuwe ontvangers.** Bij Crossmint is een toegevoegde ontvanger meteen actief (`cm:account.rs:182-212`). Bij recipient-guard pas na `delay_ledgers`, met een `RecipientAdded`-event en een annuleervenster (SPEC §2, T02, T14). Eerlijk erbij zeggen: de wachttijd geldt alleen voor `add_recipient`, niet voor uninstall plus install (SPEC §2).
-2. **Geen "alles mag"-toestand.** Bij Crossmint betekent `allowed_recipients: None` dat elke ontvanger mag (`cmi:auth/types.rs:23`). Bij recipient-guard is er altijd een lijst; een lege lijst weigert alles (SPEC §3.4 `install` stap 7, T25).
+2. **Geen "alles mag"-toestand.** Bij Crossmint betekent `allowed_recipients: None` dat elke ontvanger mag (`cmi:auth/types.rs:23`). Bij recipient-guard is er altijd een lijst; een lege lijst weigert alles (SPEC §3.4 `install` stap 8, T25).
 3. **Allowlist en plafond zijn aparte policies.** Bij Crossmint zitten ze in één struct; een lijstwijziging zette de uitgaventeller terug op 0 (Halborn §7.2, opgelost). Bij ons staan recipient-guard en `spending_limit` als aparte policies op één rule, en OZ eist dat ze allebei slagen. Hard te maken zodra T41 groen is.
 
 **Muxed adressen:** niet claimen tot de testnet-test uit SPEC §7.1 groen is. Op papier weigert Crossmint elke muxed ontvanger (B1), maar we hebben nog niet geverifieerd hoe een muxed `to` in `__check_auth` aankomt.
@@ -472,6 +472,249 @@ Doorgevoerd op 2026-11-29: S1 (§4), S2 (T37), S3 (§1), S4 (§3.4). E1 in T01 e
 | E5 | T37 verduidelijken | TTL-controle alleen na een geslaagde `enforce` of beheercall | Zie S2 | U | B10, `cmt:937` |
 
 Geen test van Crossmint toont een controle die recipient-guard in `enforce` mist. Hun extra functies (plafond, reset-venster, vervaldatum) staan bij ons bewust buiten v0.1 of lopen via OZ (`spending_limit`, `valid_until`).
+
+---
+
+## 12. Kennisronde
+
+Kennisronde van 2026-11-29, vóór de logica. Doel: leren van bevindingen bij anderen en die vastleggen in een reviewer-agent ([.claude/agents/soroban-reviewer.md](.claude/agents/soroban-reviewer.md)). De voorstellen onderaan (N-01 t/m N-16) zijn op 2026-11-29 doorgevoerd in SPEC.md en de unittests; zie "Status" onder 12.7.
+
+### Bronnen en notatie
+
+- **OZ-audits:** `_referentie/stellar-contracts/audits/*.pdf` (tag v0.8.0), omgezet met `pdftotext -layout`. Verwijzing als "OZ v0.7.0 H-01, p.11" (ID uit het rapport, PDF-pagina).
+- **Halborn:** `_referentie/stellar-smart-account/security/reviews/` (NOTES §11): "Halborn-2026 §7.x" (engagement maart-april 2026) en "Halborn-2025 §8.x" (augustus 2025).
+- `st:` en `mod:` zoals in §4, maar nu ook voor regels buiten §4. `sa-test:` = `packages/accounts/src/smart_account/test/` in de OZ-clone.
+- v0.5.0, de v0.5.0-re-audit en v0.6.0 zijn door een subagent volledig gelezen; de titels zijn daarna nagekeken in de tekst. v0.7.0 en v0.8.0 zijn zelf gelezen.
+- Op de OZ-site is gezocht naar rapporten die niet in de clone staan: **niet gevonden**. Het nieuwste rapport is v0.8.0.
+
+### 12.1 OZ-audits van stellar-contracts
+
+**Overzicht**
+
+| Rapport | Datum | Diff | Accounts in scope | C/H/M/L/N |
+|---|---|---|---|---|
+| 0.1.0-RC, v0.2.0, v0.3.0-rc.2 | – | – | Geen (grep: 0-1 treffer, niet over accounts) | – |
+| v0.5.0 | 2025-10-28 | `857bd36`→`028c429` | `policies/{mod,simple_threshold,spending_limit,weighted_threshold}.rs`, `smart_account/{mod,storage}.rs`, `verifiers/*` | 3/5/15/7/0 |
+| v0.5.0 Re-Audit | 2025-10-23 | `028c429`→`7b14668` | idem zonder `policies/mod.rs` | 0/2/2/6/2 |
+| v0.6.0 | 2026-01-07 | `a5fada3`→`0a89f54` | `policies/*` (zonder mod.rs), `smart_account/*`, `verifiers/webauthn.rs` | 0/1/3/3/3 |
+| RC v0.7.0 | 2026-04-06 | `82f9711`→`239a2a7`, fixes in `d55dd37` | `policies/{mod,simple_threshold,spending_limit,weighted_threshold}.rs`, `smart_account/*`, `verifiers/*` (p.5) | 0/1/6/9/5 |
+| RC v0.8.0 | 2026-09-14 t/m 09-29 | twee ranges: 0.8.1-lijn en v0.9.0-branch (p.8) | `policies/spending_limit.rs`, `smart_account/*`, `verifiers/webauthn.rs` | 0/0/2/6/1 + 3 client-reported |
+
+- **De `Policy`-trait (`policies/mod.rs`) zat in v0.5.0 en v0.7.0 in scope**, niet in v0.8.0 (al in §8 genoteerd).
+- Het v0.6.0-rapport noemt "Solidity" als taal. Dat is een sjabloonfout.
+
+**Bevindingen die smart accounts, policies, rules of signers raken**
+
+| Rapport, ID | Titel (letterlijk) | Ernst | Raakt recipient-guard? | Dekking |
+|---|---|---|---|---|
+| v0.5.0 C-03, p.15 | "Signer Aliasing via Non-Canonical Key Bytes" | Critical | Indirect: wij eisen één signer, maar het telt mee als de integrator `simple_threshold` toevoegt | SPEC §2 (meer signers via `simple_threshold`); opgelost bij OZ |
+| v0.5.0 H-02, p.17 | "Bypassing Signature Check in Spending Limit Policy" | High | **Ja.** Precies het OZ#975-gat: policy negeert `authenticated_signers` | Controle 2 (3903), T08, T21 |
+| v0.5.0 H-03, p.18 | "Silent Allow-All Rule After Removing the Last Signer or Policy" | High | Indirect: na `remove_policy(recipient-guard)` valt de agent-rule terug op gewone signer-controle; de agent mag dan alles op het token | SPEC §2 ("Niet: … `remove_policy`"); **N-04** |
+| v0.5.0 M-05, p.23 | "Divergence Between Policy and Smart Account State" | Medium | Indirect: een signer die de eigenaar later aan de agent-rule toevoegt, mag ook betalen | **N-05** |
+| v0.5.0 M-08, p.25 | "Unlimited and Duplicate Rules in Smart Accounts" | Medium | Indirect. Fix (max 15 rules) is in 0.8.0 alweer vervangen: geen maximum meer (§4). Dedup houdt de agentsleutel niet uit andere rules | SPEC §2 "Voorwaarde" |
+| v0.5.0 M-09, p.26 | "Unbounded Spending History Iteration" | Medium | Indirect: zelfde les voor onze lijst | `MAX_RECIPIENTS`, T15, T30 |
+| v0.5.0 L-06, p.33 | "Deviation from Native Stellar Signature Validation" | Low | Indirect: `authenticated_signers` kan meer dan één signer bevatten | **N-06** |
+| Re-Audit H-01, p.9 | "ID Counter Exhaustion Leads to Permanent Denial of Service" | High | Indirect: de auditor raadde aan rule-ID's te hergebruiken; OZ deed dat niet. SPEC §4 rekent erop dat ID's nooit terugkomen | SPEC §4; **N-07** |
+| v0.6.0 M-01, p.8 | "Fee Collection Can Be Decoupled From Authorization" | Medium | Nee voor de policy zelf. Wel: fee-abstractie vraagt `approve`, en dat weigeren wij | T04; **N-12** |
+| v0.6.0 L-03, p.11 | "Unchecked Current Contract Address In collect_fee" | Low | Nee; zelfde idee als onze `from`-controle | Controle 8, T16 |
+| v0.6.0 N-02, p.12 | "Fingerprint Excludes Expiration Despite Documentation" | Note | Nee meer: fingerprints zijn in 0.7.0 verwijderd (antwoord bij OZ v0.7.0 M-05, p.15-16) | – |
+| v0.7.0 trust assumptions, p.9-10 | "every rule targeting a policy contract will have stricter execution requirements than the ones defined by that policy" | (aanname) | **Ja**, zie 12.2 punt 1 | **N-01** |
+| v0.7.0 trust assumptions, p.10 | "`ContextRuleType::CallContract` scopes rules to a contract address only … authorizes all `require_auth`-gated entrypoints" | (aanname) | **Ja.** Op de token-rule is recipient-guard het enige dat `approve`/`burn` tegenhoudt; op een rule voor recipient-guard krijg je alle beheerfuncties | Controle 5-6, T04; **N-01** |
+| v0.7.0 H-01, p.11 | "Unbound context_rule_ids Allow Rule Selection Downgrade After Signature Collection" | High | Indirect: een sponsor kon na het tekenen een zwakkere rule kiezen. Opgelost met de digest (`AuthDigestPreimage`, §4) | I-harness moet over de digest tekenen (12.4) |
+| v0.7.0 M-05, p.15 | "Raw Signers' Keys Stored in Memory" | Medium | Nee (WebAuthn-sleutelvormen); acknowledged | – |
+| v0.7.0 M-06, p.16 | "Arbitrary External Calls Possible in do_check_auth" | Medium | Nee; opgelost: signers buiten de gekozen rules geven nu 3016 vóór de verifier-call (`st:666-671`) | T07 (zie N-02) |
+| v0.7.0 L-04, p.18 | "Spending-Limit Policy Allows Default Rule" | Low | Al afgedekt: wij weigeren alles behalve `CallContract` | Install stap 1 (3902), T22 |
+| v0.7.0 L-05, p.19 | "No On-Chain Mapping Between Signers and Policies and Their IDs" | Low | Nee; opgelost | – |
+| v0.7.0 L-06, p.19 | "Spending Limit Policy Bypass By Specifying Negative Amount" | Low | Al afgedekt: bedrag ≤ 0 → 3905 | Controle 10, T06 |
+| v0.7.0 L-09, p.22 | "Potential Optimization in Signer Duplication Detection" | Low | Nee | – |
+| v0.7.0 N-01, p.23 | "Documentation Improvement Suggestions": `install`/`uninstall` missen auth-richtlijnen | Note | **Ja**: `require_auth` ook in install/uninstall | SPEC §3.4 (staat er), T27 |
+| v0.7.0 N-02, p.25 | "Misleading Documentation": `try_uninstall` is "best-effort" | Note | **Ja**, zie 12.2 punt 2 | **N-03** |
+| v0.7.0 N-04/N-05, p.26 | canonicalize_key | Note | Nee | – |
+| v0.8.0 trust assumptions, p.10 | "Shared storage keyspace": `#[contracttype]`-keys bevatten de variantnaam, niet de enum-naam | (aanname) | Laag: ons policy-contract heeft eigen opslag; alleen botsing met eigen keys | Checklist reviewer C.22 |
+| v0.8.0 trust assumptions, p.10-11 | "Smart account rule set": een account zonder geldige rule zit voorgoed op slot | (aanname) | Indirect: zie N-15 (install op een rule die het account zelf target) | **N-15** |
+| v0.8.0 L-02, p.14-16 | "Misleading Documentation" (o.a. laatste rule verwijderen sluit het account af; `valid_until` ontbreekt in event-data als het `None` is) | Low | Nee voor de policy | – |
+| v0.8.0 CR-01, p.21 | "Delegated Signers Pass Without Keys When the Delegate Is the Direct Caller" | Client-reported | Indirect: dan krijgt `enforce` een niet-lege signerset zonder echte handtekening. In 0.8.0 grotendeels opgelost (`8e25220`, `DelegatedSignerIsContextContract`); het CAP-71-geval blijft | **N-08** |
+
+Niet relevant (token, NFT, RWA, vault, governance, math), alleen ID's: v0.5.0 C-01, C-02, H-01, H-04, H-05, M-01-M-04, M-06, M-07, M-10-M-15, L-01-L-05, L-07; Re-Audit H-02, M-01, M-02, L-01-L-06, N-01, N-02; v0.6.0 H-01, M-02, M-03, L-01, L-02, N-01, N-03; v0.7.0 M-01-M-04, L-01-L-03, L-07, L-08, N-03; v0.8.0 M-01, M-02, L-01, L-03-L-06, N-01, CR-02, CR-03.
+
+### 12.2 De vier punten uit de eigen lezing
+
+**1. Rule strictness (OZ v0.7.0, trust assumptions, p.9-10).** Bevestigd. Citaat: "every rule targeting a policy contract will have stricter execution requirements than the ones defined by that policy. Otherwise, it would enable privilege escalation attacks".
+- Voor ons: een rule `CallContract(<recipient-guard>)` of een `Default`-rule met de agentsleutel erin laat de agent elke `require_auth`-functie van recipient-guard aanroepen. De account matcht alleen het contractadres, niet de functie (p.10; `st:328-350`).
+- Erger dan "ontvangers toevoegen": `install` en `uninstall` zijn ook publieke functies met alleen `smart_account.require_auth()`, en ze vertrouwen het meegegeven `ContextRule`. De agent kan dus `uninstall(R)` en daarna `install(R, [eigen adres])` direct op recipient-guard aanroepen. De nieuwe startlijst is meteen actief. **De wachttijd valt dan helemaal weg.**
+- Niet bereikbaar via zo'n rule: `remove_policy` en andere beheerfuncties van de account. Die contexts staan op het account-adres.
+- SPEC §2 dekt dit nu alleen impliciet ("agentsleutel in geen enkele andere rule"). Voorstel N-01.
+- **Laag-I-test kan het aantonen** (12.4, T42): rule M = `CallContract(recipient-guard)` met de agentsleutel; agent tekent `add_recipient` met `context_rule_ids = [M]` → slaagt; ook `uninstall` + `install` → nieuwe lijst meteen actief. Controle zonder M → 3002.
+
+**2. Uninstall is best-effort (OZ v0.7.0 N-02, p.25).** Bevestigd in de code: `remove_context_rule` en `remove_policy` roepen `try_uninstall` aan en negeren het resultaat (`st:1039-1046`, `st:1376`). Het commentaar zegt zelf: "a malicious policy can still cause non-recoverable failures (e.g., resource exhaustion)".
+- **Kan onze `uninstall` onherstelbaar falen?** Volgens de SPEC niet:
+  - `NotInstalled` is een gewone contractfout. `try_uninstall` vangt die op; de rule of policy wordt toch verwijderd (`PolicyRemoved` gaat uit, ons event wordt teruggedraaid, NOTES §2).
+  - `smart_account.require_auth()` slaagt, want de account is zelf de directe aanroeper.
+  - De entry is begrensd (max 20 ontvangers, één `remove`). Geen lus, geen externe call, dus geen resource-uitputting.
+  - Gearchiveerde entry: de account-call moet hem in de restore-lijst hebben, net als elke andere access. Gesimuleerde transacties doen dat automatisch (SPEC §4). Zonder restore-lijst faalt de hele transactie met `ENTRY_ARCHIVED`; opnieuw indienen met simulatie lost dat op.
+  - Voorwaarde: de implementatie blijft zo. Checklistpunt B.18 bewaakt dat.
+- **Idempotent of een fout bij "niet geïnstalleerd"?**
+
+  | | Fout `NotInstalled` (huidige SPEC, T12) | Idempotent (stil slagen) |
+  |---|---|---|
+  | Voor | Volgt de trait-eis ("must panic if not installed", `@v0.8.0:policies/mod.rs:128-130`). Een directe aanroep met een verkeerde account of rule valt meteen op. Gelijk aan `spending_limit`. Voor de account maakt het niets uit, want die gebruikt `try_uninstall` | Een script of directe aanroep faalt nooit. Iets eenvoudiger te testen |
+  | Tegen | Een directe aanroep op een niet-geïnstalleerde rule geeft een fout (geen schade) | Wijkt af van de trait. Verbergt fouten (verkeerde rule-ID). Er gaat een `RecipientGuardUninstalled`-event uit voor iets dat nooit geïnstalleerd was, wat monitoring misleidt |
+
+  **Advies: fout houden.** Geen risico voor de account (try_), wel trait-conform en beter te monitoren. Wel een laag-I-test toevoegen die laat zien dat `remove_policy` en `remove_context_rule` slagen als onze entry er al niet meer is (N-03).
+
+**3. Scout `overflow-check`.** Staat goed: `overflow-checks = true` in `[profile.release]` ([Cargo.toml:10-12](Cargo.toml#L10-L12)). `[profile.release-with-logs]` erft het. De detector leest alleen de workspace-root en alleen `profile.release` (https://raw.githubusercontent.com/CoinFabrik/scout-soroban/main/detectors/overflow-check/src/lib.rs). Geen actie.
+
+**4. Audit Bank: alleen voor SCF-projecten.** Bevestigd in de officiële regels (https://stellar.gitbook.io/scf-handbook/supporting-programs/audit-bank/official-rules):
+- "Projects must have been funded by SCF." en "Companies with other commercial grants from the SDF are not eligible for participation in the audit bank."
+- "a project is required to provide a co-payment of 5% of Initial Audit costs to SDF"
+- Terugbetaling "if a project successfully addresses all identified critical, high, and medium vulnerabilities within 20 business days".
+- Zelfde voorwaarden op https://stellar.org/grants-and-funding/soroban-audit-bank ("Projects funded through the Stellar Community Fund involving financial protocols").
+- Voor ons: recipient-guard is (nog) niet door SCF gefinancierd, dus de Audit Bank is nu niet toegankelijk.
+
+### 12.3 Halborn (Crossmint): alleen policies en allowlists
+
+| Bevinding | Ernst | Les voor recipient-guard | Dekking |
+|---|---|---|---|
+| Halborn-2026 §7.1 "Failing plugin on_auth callback blocks all authorization and creates irrecoverable account deadlock" | Medium | Een policy die altijd panickt, blokkeert elke context onder haar rule. OZ roept `enforce` zonder `try_` aan (`st:676-686`), dus dat is fail-closed. Zolang recipient-guard alleen op de agent-rule staat, kan hij de admin-rule niet blokkeren | **N-15** |
+| Halborn-2026 §7.2 "Tokentransferpolicy recipient allowlist cannot be updated without resetting the spending tracker" | Low | Allowlist en plafond apart houden | Al in §11 B5; T41 |
+| Halborn-2026 §7.5 "Persistent storage entries written without ttl extension" | Info | `extend_ttl` na elke write | SPEC §4, T37 |
+| Halborn-2026 §7.9 "`tokentransferpolicy::is_authorized` violates command-query separation" | Info | Niet van toepassing: de OZ-trait kent één `enforce` die mag schrijven. Wij schrijven alleen de TTL | – |
+| Halborn-2025 §8.5 "Missing policy on_revoke on signer revocation" | Low | Achtergebleven policy-state. Bij OZ: wees-entry als `uninstall` faalt (SPEC §4) | SPEC §4; **N-16** |
+| Halborn-2025 §8.6 "Policy callbacks not invoked on signer update" | Low | Policy hoort niet van signer-wijzigingen; zelfde punt als OZ v0.5.0 M-05 | **N-05** |
+| Halborn-2025 §8.7 "Silent swallowing of external policy callback failures" | Low | OZ doet hetzelfde met `try_uninstall`. Detectie: `PolicyRemoved` zonder ons `RecipientGuardUninstalled` | **N-16** |
+
+### 12.4 Fouttypes Soroban
+
+**CoinFabrik Scout.** Bronnen: https://github.com/CoinFabrik/scout-soroban (README: 21 detectors), https://coinfabrik.github.io/scout-soroban/docs/detectors (23), map `detectors/` (29). Scout is niet gedraaid; dit is gelezen, niet gescand.
+
+| Detector | Relevant | Afgedekt |
+|---|---|---|
+| `overflow-check` | Ja | Ja, zie 12.2 punt 3 |
+| `integer-overflow-or-underflow` | Ja: `sequence + delay_ledgers` | Ja: `checked_add` → 3913 (T34) |
+| `unsafe-unwrap`, `unsafe-expect`, `assert-violation`, `avoid-panic-error` | Ja: args decoderen | Deels: §3.4 zet decodeerfouten om in 3904 (T20). Een expliciete regel "geen `unwrap`/`expect`/`panic!`" staat er niet → **N-11** |
+| `set-contract-storage`, `unprotected-mapping-operation` | Ja | Ja: `require_auth` overal (T11, T18, T27, T28, T31) |
+| `unprotected-update-current-contract-wasm` | Ja | Ja: geen upgrade-functie (SPEC §1) |
+| `dos-unbounded-operation`, `dos-unexpected-revert-with-vector` | Ja | Ja: max 20, `Map` (T15). Kan toch melden, omdat de lus over een parameter loopt |
+| `unsafe-map-get` | Ja | Deels: ontbrekende ontvanger → 3906; welke call staat niet vast |
+| `storage-change-events` | Ja | Ja: events bij elke write (T36); `enforce` doet alleen `extend_ttl` |
+| `dynamic-storage` | Ja: **zal melden** op de persistente `Map<Recipient,u32>` | Ontwerp is begrensd (§3.2, §4); schriftelijke verantwoording nodig → **N-09** |
+| `soroban-version` | Ja: **zal melden** op de pin `=28.0.0` | Bewust (CLAUDE.md, OZ#995) → **N-09** |
+| `avoid-unsafe-block`, `unused-return-enum`, `iterators-over-indexing` | Laag | Niet expliciet |
+| Overige (`divide-before-multiply`, `insufficiently-random-values`, `unrestricted-transfer-from`, `incorrect-exponentiation`, `zero-or-test-address`, `token-interface-*`, `front-running`, `unnecessary-admin-parameter`, `vec-could-be-mapping`, `avoid-core-mem-forget`, `unnecessary-lint-allow`) | Nee | – |
+
+**Audit Bank, Audit Readiness Checklist** (https://stellar.gitbook.io/scf-handbook/supporting-programs/audit-bank/audit-readiness-checklist):
+
+| Item | Stand |
+|---|---|
+| Gefinancierd door SCF | Nee (12.2 punt 4) |
+| Repo georganiseerd en begrijpelijk | Deels (AGENTS.md, SPEC.md) |
+| Integratietests aanwezig en gedraaid | **Nog niet** (laag I, SPEC §7.2) |
+| Threat model, getoetst aan het dataflow-diagram | Deels: SPEC §2, maar niet in STRIDE-vorm en zonder DFD |
+| Dataflow-diagram met trust boundaries | **Ontbreekt** |
+| Optioneel: rapport van een scantool + herstelplan | Nog niet |
+
+→ **N-10**.
+
+**Veridise**, "Building on Stellar Soroban? Grab this security checklist" (2025-04-09; https://veridise.com/blog/audit-insights/building-on-stellar-soroban-grab-this-security-checklist-to-avoid-vulnerabilities/, `?p=14390` verwijst hierheen). Zelf nagekeken via de pagina; zeven punten, waarvan punt 3 een verwijzing naar een ander artikel is.
+
+| # | Punt | Afgedekt |
+|---|---|---|
+| 1 | "Define the expected trust assumptions clearly" | Ja: SPEC §2; aanvullen met N-01, N-05, N-08 |
+| 2 | Tijd om auditbevindingen op te lossen | Proces, niet in SPEC |
+| 3 | Eenvoudige bugs zelf oplossen vóór de audit | Proces: reviewer-agent en Scout (N-09) |
+| 4 | "Be careful of accepting Vec<T> and Map<K, V> data types as functions' inputs!" | Ja: `install` valideert lengte (3911) en dubbelen (3912) vóór opslag (T15, T25) |
+| 5 | "Write fuzzable Soroban contracts" (`panic_with_error!` i.p.v. `panic!`) | Deels: §5 gebruikt `#[contracterror]`; expliciete regel → N-11 |
+| 6 | "Be mindful of contract dependencies" (`contractimport!`) | Laag: geen `contractimport!` gepland |
+| 7 | "Managing Unbounded Data in Soroban Storage" | Ja: persistent, één entry per `(account, rule)`, max 20 |
+
+### 12.5 Voorbeelden voor laag I
+
+Bronnen (alleen gelezen):
+- `sa-test:auth_entries.rs` is het enige OZ-testbestand dat een echte `__check_auth` draait. `context_rules.rs`, `signers_and_policies.rs` en `policies/test/*` werken met `as_contract` en mocks.
+  - Testaccount: `#[contract]` met `CustomAccountInterface` (`type Signature = AuthPayload`, `__check_auth` → `do_check_auth`) plus `impl SmartAccount` (`sa-test:auth_entries.rs:35-54`).
+  - Ed25519-verifier als testcontract via `verifiers::ed25519::{verify, canonicalize_key, batch_canonicalize_key}` (`:84-103`).
+  - Signer: `ed25519_dalek::SigningKey`, `Signer::External(verifier, pubkey)` (`:214-219`). Getekend wordt de digest `AuthDigestPreimage{account, signature_payload, context_rule_ids}` (`st:162-174`), niet de ruwe payload; dat laatste faalt (`:359-372`).
+  - Echte auth-entry met `SorobanAuthorizationEntry` + `e.set_auths` en een gewone client-call (`:124-150`, `:344-357`).
+- `examples/multisig-smart-account/*`: alle crates zijn `cdylib`-only en `publish = false` (`account/Cargo.toml:13-14`). Niet bruikbaar als dependency. De example-tests gebruiken alleen mocks (`account/src/test.rs:9-78`).
+- stellar-accounts 0.8.0 (crates.io) heeft geen `[features]`, geen `testutils` en geen kant-en-klare contracten; de bron is gelijk aan de clone op v0.8.0.
+- stellar/soroban-examples `account/`: eigen multisig (geen OZ), SDK 30. De test tekent de ruwe payload en roept `env.try_invoke_contract_check_auth::<AccError>(…)` aan met exacte foutcodes (`src/test.rs:34-43`, `:77-86`, `:119-133`).
+- **Licenties:** stellar-contracts MIT ("Copyright (c) 2024 OpenZeppelin", `LICENSE`); soroban-examples Apache-2.0 (`gh api repos/stellar/soroban-examples/license`).
+
+**Belangrijk voor de asserties:**
+- Faalt `__check_auth` via `set_auths`, dan zet de host de fout om in `Error(Auth, InvalidAction)`; de echte code staat alleen in de diagnostische log (`soroban-env-host-28.0.2/src/auth.rs:2494-2510`, volgens de subagent; niet zelf nagekeken). OZ test daarom met `#[should_panic(expected = "Error(Contract, #3017)")]` (`sa-test:auth_entries.rs:276-277`).
+- `env.try_invoke_contract_check_auth::<Error>(…)` geeft de contractfout direct terug. Daarmee kunnen we exacte codes asserten (3906, 3221, 3002, 3016, 3903).
+- **T07 klopt niet helemaal** (zelf nagekeken): de account valideert elke context tegen de gekozen rule **vóór** de signer-controle. Een admin-rule **zonder** policies waarin de eigenaar ontbreekt, geeft dus `UnvalidatedContext` (3002, `st:356-362`), niet 3016. 3016 (`st:666-671`) komt alleen als de context-validatie slaagt, bijvoorbeeld bij een admin-rule mét policy. De token-rule voor `add_recipient` geeft ook 3002 (type klopt niet, `st:349`). → **N-02**.
+
+**Aanpak I-harness (T07, T08-I, T39-T42):**
+1. Nieuwe testmodule `src/test/integration.rs` met eigen testcontracten: een testaccount (~15 regels, patroon van `sa-test:auth_entries.rs:35-54`), een ed25519-verifier en een wrapper voor `spending_limit` (patroon `examples/multisig-smart-account/spending-limit-policy/src/contract.rs:24-87`). Zelf schrijven op basis van de patronen. Nemen we toch code letterlijk over, dan de MIT-melding van OpenZeppelin erbij. Niets uit soroban-examples nodig.
+2. Dev-dependency `ed25519-dalek = "2"` (staat al in Cargo.lock via soroban-sdk testutils). Vaste sleutels voor eigenaar en agent.
+3. SAC via `env.register_stellar_asset_contract_v2(admin)`, minten naar de account.
+4. Rules via `env.as_contract(&account, || add_context_rule(...))`: admin-rule (eigenaar), agent-rule `CallContract(sac)` met recipient-guard en voor T41 ook `spending_limit`. Of `install` daar zijn `require_auth` haalt (account als directe aanroeper), is nog niet getest; anders `mock_all_auths` alleen tijdens de setup.
+5. Twee manieren van aanroepen: (a) `try_invoke_contract_check_auth` met getekende digest voor exacte foutcodes; (b) een echte `sac.transfer` met `set_auths` voor saldo-controle end-to-end.
+
+### 12.6 Niet gevonden
+
+- OZ-auditrapporten na v0.8.0 (op de OZ-site en in de clone).
+- Een auditrapport waarin `policies/mod.rs` in v0.8.0 is herzien.
+- Scout-uitvoer op onze code: niet gedraaid.
+- Of de fixes uit v0.5.0/v0.6.0 (#384, #408, #409, #452, #540) allemaal in 0.8.0 zitten: niet per PR nagekeken. De code van 0.8.0 is wel de basis van alle bovenstaande verwijzingen.
+- Een bron die N-12 (fee-abstractie met `approve`) bevestigt: eigen afleiding.
+
+### 12.7 Voorgestelde SPEC- en testwijzigingen
+
+**Status (2026-11-29):** doorgevoerd.
+- SPEC §2 nieuwe subsectie "Harde eisen aan de integrator" (N-01, N-05, N-08, N-15, N-04) en de foutcodes in "Waarom de agent de beheerfuncties niet kan aanroepen" (N-02).
+- SPEC §3.4 `install` stap 2 (N-15, 3914) en `uninstall` "begrensd en herstelbaar" plus de beslissing dat `NotInstalled` blijft (N-03).
+- SPEC §5: regel over `panic_with_error!` (N-11) en monitoring (N-16).
+- SPEC §6: inleiding laag I (N-13), T07 (N-02), T08 (N-05, N-06), T22 (N-15), nieuwe T42-T45 (N-01, N-03, N-04, N-07).
+- SPEC §7: punt 2 harness-aanpak (N-14), punt 7 Scout (N-09), punt 8 fee-abstractie als eigen afleiding zonder bron (N-12). Nieuwe §8 Auditgereedheid (N-10).
+- Unittests: `t08_two_signers_allowed`, `t08_other_rule_signer_allowed`, `t22_install_on_rule_targeting_account_rejected`, `t22_install_on_rule_targeting_policy_rejected`. De overige nieuwe tests zijn laag I en wachten op de harness.
+- N-15 kreeg een eigen foutcode: 3914 `InvalidRuleTarget` (`errors.rs`). 3902 houdt zijn oorspronkelijke betekenis.
+- De README-teksten uit N-01 en N-16 volgen als de README geschreven wordt; SPEC §2 zegt dat de README de eisen letterlijk overneemt.
+
+**Oorspronkelijke voorstellen:**
+
+| # | Plek | Voorstel | Bron |
+|---|---|---|---|
+| N-01 | SPEC §2 + README | Harde integrator-eis: elke rule waarvan het type recipient-guard bereikt (`CallContract(<recipient-guard>)` of `Default`) bevat alleen eigenaar-signers en is minstens zo streng als de admin-rule. De agentsleutel zit er nooit in. Uitleggen dat zo'n rule ook `uninstall` + `install` direct toelaat en dus de wachttijd omzeilt. Nieuwe **T42 (I)**: met zo'n misconfiguratie slaagt de agent met `add_recipient` én met `uninstall` + `install` (lijst meteen actief); zonder die rule → 3002 | OZ v0.7.0 p.9-10 |
+| N-02 | SPEC §2 punt 2 en T07 | Verwachte code aanpassen: agent kiest een admin-rule zonder policies → 3002 `UnvalidatedContext`; met een policy op de admin-rule → 3016. Token-rule voor `add_recipient` → 3002. Beide varianten testen | `st:349`, `st:356-362`, `st:666-671` |
+| N-03 | SPEC §3.4 `uninstall` + §6 | Fout `NotInstalled` houden (zie tabel 12.2 punt 2). Toevoegen: "`uninstall` blijft begrensd: geen lus, geen externe call". Nieuwe **I-test**: `remove_policy` en `remove_context_rule` slagen ook als onze entry al weg is (na een directe `uninstall`) | OZ v0.7.0 N-02; `st:1039-1046`, `st:1376` |
+| N-04 | SPEC §6 | Nieuwe **I-test (karakterisering)**: na `remove_policy(recipient-guard)` op de agent-rule kan de agent naar een niet-goedgekeurde `Y` betalen en `approve` doen. Onderbouwt de waarschuwing in §2 | OZ v0.5.0 H-03 |
+| N-05 | SPEC §2 + §6 | Regel: "recipient-guard pint geen signer; elke signer in de agent-rule, ook een later toegevoegde, mag betalen." **U-test**: `enforce` met een andere signer dan de agent slaagt | OZ v0.5.0 M-05; Halborn-2025 §8.6 |
+| N-06 | T08 | Succeskant uitbreiden: `enforce` met twee signers slaagt | OZ v0.5.0 L-06 |
+| N-07 | SPEC §6 | **I-test**: na `remove_context_rule(R1)` krijgt een nieuwe rule een ander ID; `enforce` daarop vóór install → 3900 | Re-Audit H-01; SPEC §4 |
+| N-08 | SPEC §2 | Integrator-eis: de agent-signer is een `External` ed25519-sleutel, geen `Delegated`-adres. 0.8.0 weigert de directe-aanroeper-gevallen (`DelegatedSignerIsContextContract`), maar niet de CAP-71-variant | OZ v0.8.0 CR-01; `8e25220` |
+| N-09 | SPEC §7 | Scout draaien vóór v0.1 af is. Verwachte meldingen `dynamic-storage` (begrensde `Map`) en `soroban-version` (bewuste pin) vooraf verantwoorden | Scout-detectors |
+| N-10 | Nieuw document of SPEC-bijlage | Als er ooit een audit komt: dataflow-diagram met trust boundaries, threat model in STRIDE-vorm, I-tests en een scanrapport. Audit Bank alleen bij SCF-financiering | Audit Readiness Checklist; officiële regels |
+| N-11 | SPEC §5 | Regel: "Elke fout via `panic_with_error!` met een `RecipientGuardError`. Geen `panic!`, `unwrap()`, `expect()` of `assert!` op invoer." | Veridise #5; Scout `unsafe-unwrap`/`unsafe-expect`/`avoid-panic-error` |
+| N-12 | SPEC §1 | Opmerking: OZ fee-abstractie (`approve` + `transfer_from`) werkt niet met het bewaakte token onder de agent-rule, want `approve` → 3904. Ander fee-token of andere rule gebruiken (eigen afleiding) | OZ v0.6.0 M-01 |
+| N-13 | SPEC §6, inleiding laag I | Vastleggen: exacte foutcodes in laag I via `try_invoke_contract_check_auth`; via `set_auths` alleen `Error(Auth, InvalidAction)` | 12.5 |
+| N-14 | SPEC §7.2 | Harness-aanpak uit 12.5 overnemen; `ed25519-dalek` als dev-dependency; MIT-melding bij letterlijk overgenomen OZ-code | 12.5 |
+| N-15 | SPEC §3.4 `install` | Overwegen: `install` weigert `CallContract(smart_account)` en `CallContract(<recipient-guard>)`. Op zo'n rule weigert `enforce` elke context, want geen enkele functie van de account of van recipient-guard heet `transfer` (controle 6 → 3904). Staat recipient-guard per ongeluk op de enige admin-rule, dan zit het account op slot. Nieuwe foutcode of hergebruik 3902. Test in T22 | OZ v0.8.0 trust assumptions p.10-11; Halborn-2026 §7.1 |
+| N-16 | README / monitoring | Een `PolicyRemoved` zonder `RecipientGuardUninstalled` in dezelfde transactie betekent een wees-entry. Monitoring hierop wijzen | Halborn-2025 §8.7; NOTES §2 |
+
+---
+
+## Ideeën
+
+### v0.4: controle-tool voor de rules van een account
+
+Gevolg van N-01 (§12.2, punt 1; SPEC §2 "Harde eisen aan de integrator"). recipient-guard kan zelf niet zien hoe de account is ingericht. Een tool kan dat wel, vóór en na het installeren.
+
+- **Vorm:** een CLI en/of een MCP-server. Invoer: account-adres, netwerk (alleen testnet), agentsleutel en het adres van recipient-guard.
+- **Werking:** de context rules van de account lezen (`get_context_rule` per ID; tellen via `get_context_rules_count`) en per rule type, signers, policies en `valid_until` controleren.
+- **Waarschuwen als de agentsleutel zit in:**
+  1. een `Default`-rule;
+  2. een rule `CallContract(<recipient-guard>)`;
+  3. een rule `CallContract(<account zelf>)`.
+- **Ook nuttig om te melden:**
+  - de agent-rule heeft geen recipient-guard (meer), bijvoorbeeld na `remove_policy` (SPEC §2, eis 6);
+  - de agent-signer is `Delegated` in plaats van `External` (eis 3);
+  - recipient-guard staat op een rule die de account of recipient-guard zelf target (eis 5);
+  - de agent-rule heeft meer signers dan verwacht (eis 4);
+  - een `PolicyRemoved` zonder `RecipientGuardUninstalled` (wees-entry, SPEC §5 "Monitoring").
+- **Open:** of de view-functies uit OZ v0.7.0 L-05 (ID's van signers en policies per rule) in 0.8.0 genoeg zijn om dit zonder indexer te doen. Niet uitgezocht.
+- Valt buiten v0.1 (SPEC §1).
 
 ---
 

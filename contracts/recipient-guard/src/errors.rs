@@ -20,4 +20,5 @@ pub enum RecipientGuardError {
     TooManyRecipients = 3911,
     DuplicateRecipient = 3912,
     MathOverflow = 3913,
+    InvalidRuleTarget = 3914,
 }

@@ -227,7 +227,7 @@ fn t06_amount_min_rejected() {
     assert_contract_err(s.try_enforce(RULE, &s.transfer(&x, i128::MIN)), E::InvalidAmount);
 }
 
-// ---------- T08: empty signer set ----------
+// ---------- T08: signer set ----------
 
 #[test]
 fn t08_single_signer_allowed() {
@@ -236,6 +236,33 @@ fn t08_single_signer_allowed() {
     s.install(RULE, &[plain(&x)]);
     let signers = vec![&s.env, Signer::Delegated(s.agent.clone())];
     s.client.enforce(&s.transfer(&x, 10), &signers, &s.rule(RULE), &s.account);
+}
+
+#[test]
+fn t08_two_signers_allowed() {
+    let s = setup();
+    let x = Address::generate(&s.env);
+    let b = Address::generate(&s.env);
+    s.install(RULE, &[plain(&x)]);
+    let mut rule = s.rule(RULE);
+    rule.signers.push_back(Signer::Delegated(b.clone()));
+    rule.signer_ids.push_back(1);
+    let signers = vec![&s.env, Signer::Delegated(s.agent.clone()), Signer::Delegated(b)];
+    s.client.enforce(&s.transfer(&x, 10), &signers, &rule, &s.account);
+}
+
+// Integrator requirement 4 (SPEC §2): any signer of the rule may pay, also one added after install.
+#[test]
+fn t08_other_rule_signer_allowed() {
+    let s = setup();
+    let x = Address::generate(&s.env);
+    let b = Address::generate(&s.env);
+    s.install(RULE, &[plain(&x)]);
+    let mut rule = s.rule(RULE);
+    rule.signers.push_back(Signer::Delegated(b.clone()));
+    rule.signer_ids.push_back(1);
+    let signers = vec![&s.env, Signer::Delegated(b)];
+    s.client.enforce(&s.transfer(&x, 10), &signers, &rule, &s.account);
 }
 
 #[test]
