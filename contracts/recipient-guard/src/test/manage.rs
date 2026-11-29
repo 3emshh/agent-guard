@@ -9,7 +9,11 @@ use crate::{RecipientGuardError as E, RecipientStatus, MAX_DELAY_LEDGERS, MAX_RE
 fn install_with_auth(s: &Setup, account: &Address, recipients: &[Recipient]) {
     let params = s.params(DELAY, recipients);
     let rule = s.rule(RULE);
-    s.mock_auth(account, "install", (params.clone(), rule.clone(), account.clone()).into_val(&s.env));
+    s.mock_auth(
+        account,
+        "install",
+        (params.clone(), rule.clone(), account.clone()).into_val(&s.env),
+    );
     s.client.install(&params, &rule, account);
 }
 
@@ -20,7 +24,11 @@ fn t11_account_manages_own_list_allowed() {
     let s = setup_strict();
     let x = Address::generate(&s.env);
     install_with_auth(&s, &s.account, &[]);
-    s.mock_auth(&s.account, "add_recipient", (s.account.clone(), RULE, plain(&x)).into_val(&s.env));
+    s.mock_auth(
+        &s.account,
+        "add_recipient",
+        (s.account.clone(), RULE, plain(&x)).into_val(&s.env),
+    );
     s.client.add_recipient(&s.account, &RULE, &plain(&x));
     assert_eq!(
         s.client.get_recipient_status(&s.account, &RULE, &plain(&x)),
@@ -36,7 +44,11 @@ fn t11_manage_other_account_list_rejected() {
     let b = Address::generate(&s.env);
     install_with_auth(&s, &b, &[]);
     // Only account A authorizes; the call targets B's list.
-    s.mock_auth(&s.account, "add_recipient", (b.clone(), RULE, plain(&x)).into_val(&s.env));
+    s.mock_auth(
+        &s.account,
+        "add_recipient",
+        (b.clone(), RULE, plain(&x)).into_val(&s.env),
+    );
     s.client.add_recipient(&b, &RULE, &plain(&x));
 }
 
@@ -49,7 +61,9 @@ fn t12_uninstall_removes_storage() {
     s.install(RULE, &[plain(&x)]);
     s.client.uninstall(&s.rule(RULE), &s.account);
     let key = s.key(&s.account, RULE);
-    let exists = s.env.as_contract(&s.policy, || s.env.storage().persistent().has(&key));
+    let exists = s
+        .env
+        .as_contract(&s.policy, || s.env.storage().persistent().has(&key));
     assert!(!exists);
 }
 
@@ -60,8 +74,14 @@ fn t12_calls_after_uninstall_rejected() {
     s.install(RULE, &[plain(&x)]);
     s.client.uninstall(&s.rule(RULE), &s.account);
     assert_contract_err(s.try_enforce(RULE, &s.transfer(&x, 10)), E::NotInstalled);
-    assert_contract_err(s.client.try_get_recipients(&s.account, &RULE), E::NotInstalled);
-    assert_contract_err(s.client.try_add_recipient(&s.account, &RULE, &plain(&x)), E::NotInstalled);
+    assert_contract_err(
+        s.client.try_get_recipients(&s.account, &RULE),
+        E::NotInstalled,
+    );
+    assert_contract_err(
+        s.client.try_add_recipient(&s.account, &RULE, &plain(&x)),
+        E::NotInstalled,
+    );
 }
 
 #[test]
@@ -69,7 +89,10 @@ fn t12_second_uninstall_rejected() {
     let s = setup();
     s.install(RULE, &[]);
     s.client.uninstall(&s.rule(RULE), &s.account);
-    assert_contract_err(s.client.try_uninstall(&s.rule(RULE), &s.account), E::NotInstalled);
+    assert_contract_err(
+        s.client.try_uninstall(&s.rule(RULE), &s.account),
+        E::NotInstalled,
+    );
 }
 
 #[test]
@@ -101,7 +124,10 @@ fn t12_uninstall_without_auth_keeps_storage() {
 #[test]
 fn t12_uninstall_without_install_rejected() {
     let s = setup();
-    assert_contract_err(s.client.try_uninstall(&s.rule(RULE), &s.account), E::NotInstalled);
+    assert_contract_err(
+        s.client.try_uninstall(&s.rule(RULE), &s.account),
+        E::NotInstalled,
+    );
 }
 
 // ---------- T13: reinstall ----------
@@ -128,8 +154,14 @@ fn t13_old_recipients_gone_after_reinstall() {
     s.client.uninstall(&s.rule(RULE), &s.account);
     s.install(RULE, &[plain(&y)]);
     s.set_ledger(START + DELAY); // z's old delay has passed
-    assert_contract_err(s.try_enforce(RULE, &s.transfer(&x, 10)), E::RecipientNotAllowed);
-    assert_contract_err(s.try_enforce(RULE, &s.transfer(&z, 10)), E::RecipientNotAllowed);
+    assert_contract_err(
+        s.try_enforce(RULE, &s.transfer(&x, 10)),
+        E::RecipientNotAllowed,
+    );
+    assert_contract_err(
+        s.try_enforce(RULE, &s.transfer(&z, 10)),
+        E::RecipientNotAllowed,
+    );
 }
 
 // ---------- T14: cancelled (removed while pending) recipient ----------
@@ -141,7 +173,10 @@ fn t14_remove_pending_recipient_allowed() {
     s.install(RULE, &[]);
     s.client.add_recipient(&s.account, &RULE, &plain(&x));
     s.client.remove_recipient(&s.account, &RULE, &plain(&x));
-    assert_eq!(s.client.get_recipient_status(&s.account, &RULE, &plain(&x)), RecipientStatus::NotListed);
+    assert_eq!(
+        s.client.get_recipient_status(&s.account, &RULE, &plain(&x)),
+        RecipientStatus::NotListed
+    );
 }
 
 #[test]
@@ -152,7 +187,10 @@ fn t14_removed_pending_recipient_rejected_after_delay() {
     s.client.add_recipient(&s.account, &RULE, &plain(&x));
     s.client.remove_recipient(&s.account, &RULE, &plain(&x));
     s.set_ledger(START + DELAY);
-    assert_contract_err(s.try_enforce(RULE, &s.transfer(&x, 10)), E::RecipientNotAllowed);
+    assert_contract_err(
+        s.try_enforce(RULE, &s.transfer(&x, 10)),
+        E::RecipientNotAllowed,
+    );
 }
 
 // ---------- T15: maximum recipients ----------
@@ -161,7 +199,10 @@ fn t14_removed_pending_recipient_rejected_after_delay() {
 fn t15_max_recipients_via_start_list_allowed() {
     let s = setup();
     s.install(RULE, &recipients(&s.env, MAX_RECIPIENTS));
-    assert_eq!(s.client.get_recipients(&s.account, &RULE).len(), MAX_RECIPIENTS);
+    assert_eq!(
+        s.client.get_recipients(&s.account, &RULE).len(),
+        MAX_RECIPIENTS
+    );
 }
 
 #[test]
@@ -171,7 +212,10 @@ fn t15_max_recipients_via_add_allowed() {
     for r in recipients(&s.env, MAX_RECIPIENTS) {
         s.client.add_recipient(&s.account, &RULE, &r);
     }
-    assert_eq!(s.client.get_recipients(&s.account, &RULE).len(), MAX_RECIPIENTS);
+    assert_eq!(
+        s.client.get_recipients(&s.account, &RULE).len(),
+        MAX_RECIPIENTS
+    );
 }
 
 #[test]
@@ -179,14 +223,19 @@ fn t15_add_beyond_max_rejected() {
     let s = setup();
     s.install(RULE, &recipients(&s.env, MAX_RECIPIENTS));
     let extra = plain(&Address::generate(&s.env));
-    assert_contract_err(s.client.try_add_recipient(&s.account, &RULE, &extra), E::TooManyRecipients);
+    assert_contract_err(
+        s.client.try_add_recipient(&s.account, &RULE, &extra),
+        E::TooManyRecipients,
+    );
 }
 
 #[test]
 fn t15_start_list_beyond_max_rejected() {
     let s = setup();
     let list = recipients(&s.env, MAX_RECIPIENTS + 1);
-    let res = s.client.try_install(&s.params(DELAY, &list), &s.rule(RULE), &s.account);
+    let res = s
+        .client
+        .try_install(&s.params(DELAY, &list), &s.rule(RULE), &s.account);
     assert_contract_err(res, E::TooManyRecipients);
 }
 
@@ -198,7 +247,11 @@ fn t28_add_with_auth_is_pending() {
     let s = setup_strict();
     let x = Address::generate(&s.env);
     install_with_auth(&s, &s.account, &[]);
-    s.mock_auth(&s.account, "add_recipient", (s.account.clone(), RULE, plain(&x)).into_val(&s.env));
+    s.mock_auth(
+        &s.account,
+        "add_recipient",
+        (s.account.clone(), RULE, plain(&x)).into_val(&s.env),
+    );
     s.client.add_recipient(&s.account, &RULE, &plain(&x));
     assert_eq!(
         s.client.get_recipient_status(&s.account, &RULE, &plain(&x)),
@@ -222,7 +275,10 @@ fn t28_add_pending_recipient_rejected() {
     let x = Address::generate(&s.env);
     s.install(RULE, &[]);
     s.client.add_recipient(&s.account, &RULE, &plain(&x));
-    assert_contract_err(s.client.try_add_recipient(&s.account, &RULE, &plain(&x)), E::RecipientAlreadyListed);
+    assert_contract_err(
+        s.client.try_add_recipient(&s.account, &RULE, &plain(&x)),
+        E::RecipientAlreadyListed,
+    );
 }
 
 #[test]
@@ -230,7 +286,10 @@ fn t28_add_active_recipient_rejected() {
     let s = setup();
     let x = Address::generate(&s.env);
     s.install(RULE, &[plain(&x)]);
-    assert_contract_err(s.client.try_add_recipient(&s.account, &RULE, &plain(&x)), E::RecipientAlreadyListed);
+    assert_contract_err(
+        s.client.try_add_recipient(&s.account, &RULE, &plain(&x)),
+        E::RecipientAlreadyListed,
+    );
 }
 
 // ---------- T29: re-add ----------
@@ -262,7 +321,10 @@ fn t29_readd_transfer_before_new_active_from_rejected() {
     s.client.add_recipient(&s.account, &RULE, &plain(&x));
     // The old active_from (START + DELAY) no longer counts.
     s.set_ledger(START + DELAY);
-    assert_contract_err(s.try_enforce(RULE, &s.transfer(&x, 10)), E::RecipientPending);
+    assert_contract_err(
+        s.try_enforce(RULE, &s.transfer(&x, 10)),
+        E::RecipientPending,
+    );
 }
 
 // ---------- T30: room after removal ----------
@@ -275,7 +337,10 @@ fn t30_add_after_remove_when_full_allowed() {
     s.client.remove_recipient(&s.account, &RULE, &list[0]);
     let extra = plain(&Address::generate(&s.env));
     s.client.add_recipient(&s.account, &RULE, &extra);
-    assert_eq!(s.client.get_recipients(&s.account, &RULE).len(), MAX_RECIPIENTS);
+    assert_eq!(
+        s.client.get_recipients(&s.account, &RULE).len(),
+        MAX_RECIPIENTS
+    );
 }
 
 #[test]
@@ -283,7 +348,10 @@ fn t30_add_when_full_rejected() {
     let s = setup();
     s.install(RULE, &recipients(&s.env, MAX_RECIPIENTS));
     let extra = plain(&Address::generate(&s.env));
-    assert_contract_err(s.client.try_add_recipient(&s.account, &RULE, &extra), E::TooManyRecipients);
+    assert_contract_err(
+        s.client.try_add_recipient(&s.account, &RULE, &extra),
+        E::TooManyRecipients,
+    );
 }
 
 // add_recipient step 1 before step 2.
@@ -292,7 +360,10 @@ fn t30_already_listed_checked_before_full() {
     let s = setup();
     let list = recipients(&s.env, MAX_RECIPIENTS);
     s.install(RULE, &list);
-    assert_contract_err(s.client.try_add_recipient(&s.account, &RULE, &list[0]), E::RecipientAlreadyListed);
+    assert_contract_err(
+        s.client.try_add_recipient(&s.account, &RULE, &list[0]),
+        E::RecipientAlreadyListed,
+    );
 }
 
 // ---------- T31: remove in both states ----------
@@ -330,8 +401,14 @@ fn t31_remove_active_and_pending_allowed() {
     );
 
     s.set_ledger(START + DELAY);
-    assert_contract_err(s.try_enforce(RULE, &s.transfer(&x, 10)), E::RecipientNotAllowed);
-    assert_contract_err(s.try_enforce(RULE, &s.transfer(&y, 10)), E::RecipientNotAllowed);
+    assert_contract_err(
+        s.try_enforce(RULE, &s.transfer(&x, 10)),
+        E::RecipientNotAllowed,
+    );
+    assert_contract_err(
+        s.try_enforce(RULE, &s.transfer(&y, 10)),
+        E::RecipientNotAllowed,
+    );
 }
 
 #[test]
@@ -339,7 +416,10 @@ fn t31_remove_unknown_rejected() {
     let s = setup();
     let x = Address::generate(&s.env);
     s.install(RULE, &[]);
-    assert_contract_err(s.client.try_remove_recipient(&s.account, &RULE, &plain(&x)), E::RecipientNotListed);
+    assert_contract_err(
+        s.client.try_remove_recipient(&s.account, &RULE, &plain(&x)),
+        E::RecipientNotListed,
+    );
 }
 
 #[test]
@@ -348,7 +428,10 @@ fn t31_remove_twice_rejected() {
     let x = Address::generate(&s.env);
     s.install(RULE, &[plain(&x)]);
     s.client.remove_recipient(&s.account, &RULE, &plain(&x));
-    assert_contract_err(s.client.try_remove_recipient(&s.account, &RULE, &plain(&x)), E::RecipientNotListed);
+    assert_contract_err(
+        s.client.try_remove_recipient(&s.account, &RULE, &plain(&x)),
+        E::RecipientNotListed,
+    );
 }
 
 #[test]
@@ -382,7 +465,10 @@ fn t32_remove_one_ledger_before_active_from_is_pending() {
         }
         .to_xdr(&s.env, &s.policy)]
     );
-    assert_contract_err(s.try_enforce(RULE, &s.transfer(&x, 10)), E::RecipientNotAllowed);
+    assert_contract_err(
+        s.try_enforce(RULE, &s.transfer(&x, 10)),
+        E::RecipientNotAllowed,
+    );
 }
 
 #[test]
@@ -403,7 +489,10 @@ fn t32_remove_on_active_from_is_active() {
         }
         .to_xdr(&s.env, &s.policy)]
     );
-    assert_contract_err(s.try_enforce(RULE, &s.transfer(&x, 10)), E::RecipientNotAllowed);
+    assert_contract_err(
+        s.try_enforce(RULE, &s.transfer(&x, 10)),
+        E::RecipientNotAllowed,
+    );
 }
 
 // ---------- T33: management without install ----------
@@ -412,14 +501,20 @@ fn t32_remove_on_active_from_is_active() {
 fn t33_add_without_install_rejected() {
     let s = setup();
     let x = Address::generate(&s.env);
-    assert_contract_err(s.client.try_add_recipient(&s.account, &RULE, &plain(&x)), E::NotInstalled);
+    assert_contract_err(
+        s.client.try_add_recipient(&s.account, &RULE, &plain(&x)),
+        E::NotInstalled,
+    );
 }
 
 #[test]
 fn t33_remove_without_install_rejected() {
     let s = setup();
     let x = Address::generate(&s.env);
-    assert_contract_err(s.client.try_remove_recipient(&s.account, &RULE, &plain(&x)), E::NotInstalled);
+    assert_contract_err(
+        s.client.try_remove_recipient(&s.account, &RULE, &plain(&x)),
+        E::NotInstalled,
+    );
 }
 
 // Authorization before the installed check: no auth and no install gives the auth error, not 3900.
@@ -455,5 +550,8 @@ fn t34_add_overflow_rejected() {
     // below u32::MAX, while `sequence + MAX_DELAY_LEDGERS` overflows.
     s.env.ledger().set_max_entry_ttl(5_000);
     s.set_ledger(u32::MAX - 10_000);
-    assert_contract_err(s.client.try_add_recipient(&s.account, &RULE, &plain(&x)), E::MathOverflow);
+    assert_contract_err(
+        s.client.try_add_recipient(&s.account, &RULE, &plain(&x)),
+        E::MathOverflow,
+    );
 }

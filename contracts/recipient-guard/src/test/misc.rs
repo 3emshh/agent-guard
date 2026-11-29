@@ -1,6 +1,8 @@
 //! Getters, events, TTL and isolation: T35-T38.
 
-use soroban_sdk::{testutils::storage::Persistent as _, testutils::Events as _, Address, Event, Map};
+use soroban_sdk::{
+    testutils::storage::Persistent as _, testutils::Events as _, Address, Event, Map,
+};
 
 use super::*;
 use crate::{
@@ -16,16 +18,28 @@ fn t35_status_over_time() {
     let x = Address::generate(&s.env);
     let y = Address::generate(&s.env);
     s.install(RULE, &[plain(&y)]);
-    assert_eq!(s.client.get_recipient_status(&s.account, &RULE, &plain(&x)), RecipientStatus::NotListed);
+    assert_eq!(
+        s.client.get_recipient_status(&s.account, &RULE, &plain(&x)),
+        RecipientStatus::NotListed
+    );
 
     s.client.add_recipient(&s.account, &RULE, &plain(&x));
     let n = START + DELAY;
-    assert_eq!(s.client.get_recipient_status(&s.account, &RULE, &plain(&x)), RecipientStatus::Pending(n));
+    assert_eq!(
+        s.client.get_recipient_status(&s.account, &RULE, &plain(&x)),
+        RecipientStatus::Pending(n)
+    );
 
     s.set_ledger(n - 1);
-    assert_eq!(s.client.get_recipient_status(&s.account, &RULE, &plain(&x)), RecipientStatus::Pending(n));
+    assert_eq!(
+        s.client.get_recipient_status(&s.account, &RULE, &plain(&x)),
+        RecipientStatus::Pending(n)
+    );
     s.set_ledger(n);
-    assert_eq!(s.client.get_recipient_status(&s.account, &RULE, &plain(&x)), RecipientStatus::Active);
+    assert_eq!(
+        s.client.get_recipient_status(&s.account, &RULE, &plain(&x)),
+        RecipientStatus::Active
+    );
 
     let mut expected = Map::new(&s.env);
     expected.set(plain(&y), START);
@@ -38,9 +52,19 @@ fn t35_status_over_time() {
 fn t35_getters_without_install_rejected() {
     let s = setup();
     let x = Address::generate(&s.env);
-    assert_contract_err(s.client.try_get_recipients(&s.account, &RULE), E::NotInstalled);
-    assert_contract_err(s.client.try_get_recipient_status(&s.account, &RULE, &plain(&x)), E::NotInstalled);
-    assert_contract_err(s.client.try_get_delay_ledgers(&s.account, &RULE), E::NotInstalled);
+    assert_contract_err(
+        s.client.try_get_recipients(&s.account, &RULE),
+        E::NotInstalled,
+    );
+    assert_contract_err(
+        s.client
+            .try_get_recipient_status(&s.account, &RULE, &plain(&x)),
+        E::NotInstalled,
+    );
+    assert_contract_err(
+        s.client.try_get_delay_ledgers(&s.account, &RULE),
+        E::NotInstalled,
+    );
 }
 
 // ---------- T36: events ----------
@@ -69,8 +93,11 @@ fn t36_uninstall_event() {
     s.client.uninstall(&s.rule(RULE), &s.account);
     assert_eq!(
         s.env.events().all(),
-        [RecipientGuardUninstalled { smart_account: s.account.clone(), context_rule_id: RULE }
-            .to_xdr(&s.env, &s.policy)]
+        [RecipientGuardUninstalled {
+            smart_account: s.account.clone(),
+            context_rule_id: RULE
+        }
+        .to_xdr(&s.env, &s.policy)]
     );
 }
 
@@ -116,7 +143,10 @@ fn t36_enforce_emits_no_event() {
     let x = Address::generate(&s.env);
     s.install(RULE, &[plain(&x)]);
     s.enforce(RULE, &s.transfer(&x, 10));
-    assert_eq!(s.env.events().all(), std::vec::Vec::<soroban_sdk::xdr::ContractEvent>::new());
+    assert_eq!(
+        s.env.events().all(),
+        std::vec::Vec::<soroban_sdk::xdr::ContractEvent>::new()
+    );
 }
 
 #[test]
@@ -124,15 +154,22 @@ fn t36_failed_call_emits_no_event() {
     let s = setup();
     let x = Address::generate(&s.env);
     s.install(RULE, &[plain(&x)]);
-    assert_contract_err(s.client.try_add_recipient(&s.account, &RULE, &plain(&x)), E::RecipientAlreadyListed);
-    assert_eq!(s.env.events().all(), std::vec::Vec::<soroban_sdk::xdr::ContractEvent>::new());
+    assert_contract_err(
+        s.client.try_add_recipient(&s.account, &RULE, &plain(&x)),
+        E::RecipientAlreadyListed,
+    );
+    assert_eq!(
+        s.env.events().all(),
+        std::vec::Vec::<soroban_sdk::xdr::ContractEvent>::new()
+    );
 }
 
 // ---------- T37: TTL ----------
 
 fn ttl(s: &Setup) -> u32 {
     let key = s.key(&s.account, RULE);
-    s.env.as_contract(&s.policy, || s.env.storage().persistent().get_ttl(&key))
+    s.env
+        .as_contract(&s.policy, || s.env.storage().persistent().get_ttl(&key))
 }
 
 // Only successful calls are checked: a failing call is rolled back, TTL bump included.
@@ -200,7 +237,10 @@ fn t37_expired_entry_keeps_list() {
     assert_eq!(s.client.get_delay_ledgers(&s.account, &RULE), DELAY);
     s.enforce(RULE, &s.transfer(&x, 10));
     // Never reads as empty or not installed.
-    assert_contract_err(s.try_enforce(RULE, &s.transfer(&y, 10)), E::RecipientNotAllowed);
+    assert_contract_err(
+        s.try_enforce(RULE, &s.transfer(&y, 10)),
+        E::RecipientNotAllowed,
+    );
 }
 
 // ---------- T38: uninstall leaves others intact ----------

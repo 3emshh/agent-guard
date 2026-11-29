@@ -19,7 +19,9 @@ fn t22_install_on_call_contract_rule_allowed() {
 fn t22_install_on_default_rule_rejected() {
     let s = setup();
     let rule = s.rule_of_type(RULE, ContextRuleType::Default);
-    let res = s.client.try_install(&s.params(DELAY, &[]), &rule, &s.account);
+    let res = s
+        .client
+        .try_install(&s.params(DELAY, &[]), &rule, &s.account);
     assert_contract_err(res, E::OnlyCallContractAllowed);
 }
 
@@ -30,7 +32,9 @@ fn t22_install_on_create_contract_rule_rejected() {
         RULE,
         ContextRuleType::CreateContract(BytesN::from_array(&s.env, &[3; 32])),
     );
-    let res = s.client.try_install(&s.params(DELAY, &[]), &rule, &s.account);
+    let res = s
+        .client
+        .try_install(&s.params(DELAY, &[]), &rule, &s.account);
     assert_contract_err(res, E::OnlyCallContractAllowed);
 }
 
@@ -38,7 +42,9 @@ fn t22_install_on_create_contract_rule_rejected() {
 fn t22_install_on_rule_targeting_account_rejected() {
     let s = setup();
     let rule = s.rule_of_type(RULE, ContextRuleType::CallContract(s.account.clone()));
-    let res = s.client.try_install(&s.params(DELAY, &[]), &rule, &s.account);
+    let res = s
+        .client
+        .try_install(&s.params(DELAY, &[]), &rule, &s.account);
     assert_contract_err(res, E::InvalidRuleTarget);
 }
 
@@ -46,7 +52,9 @@ fn t22_install_on_rule_targeting_account_rejected() {
 fn t22_install_on_rule_targeting_policy_rejected() {
     let s = setup();
     let rule = s.rule_of_type(RULE, ContextRuleType::CallContract(s.policy.clone()));
-    let res = s.client.try_install(&s.params(DELAY, &[]), &rule, &s.account);
+    let res = s
+        .client
+        .try_install(&s.params(DELAY, &[]), &rule, &s.account);
     assert_contract_err(res, E::InvalidRuleTarget);
 }
 
@@ -67,7 +75,9 @@ fn t22_target_checked_before_already_installed() {
     let s = setup();
     s.install(RULE, &[]);
     let rule = s.rule_of_type(RULE, ContextRuleType::CallContract(s.account.clone()));
-    let res = s.client.try_install(&s.params(DELAY, &[]), &rule, &s.account);
+    let res = s
+        .client
+        .try_install(&s.params(DELAY, &[]), &rule, &s.account);
     assert_contract_err(res, E::InvalidRuleTarget);
 }
 
@@ -85,7 +95,9 @@ fn t23_first_install_allowed() {
 fn t23_second_install_rejected() {
     let s = setup();
     s.install(RULE, &[]);
-    let res = s.client.try_install(&s.params(DELAY, &[]), &s.rule(RULE), &s.account);
+    let res = s
+        .client
+        .try_install(&s.params(DELAY, &[]), &s.rule(RULE), &s.account);
     assert_contract_err(res, E::AlreadyInstalled);
 }
 
@@ -94,7 +106,9 @@ fn t23_second_install_rejected() {
 fn t23_already_installed_checked_before_delay() {
     let s = setup();
     s.install(RULE, &[]);
-    let res = s.client.try_install(&s.params(0, &[]), &s.rule(RULE), &s.account);
+    let res = s
+        .client
+        .try_install(&s.params(0, &[]), &s.rule(RULE), &s.account);
     assert_contract_err(res, E::AlreadyInstalled);
 }
 
@@ -111,20 +125,29 @@ fn t24_delay_one_allowed() {
 fn t24_delay_max_allowed() {
     let s = setup();
     s.install_for(&s.account, RULE, MAX_DELAY_LEDGERS, &[]);
-    assert_eq!(s.client.get_delay_ledgers(&s.account, &RULE), MAX_DELAY_LEDGERS);
+    assert_eq!(
+        s.client.get_delay_ledgers(&s.account, &RULE),
+        MAX_DELAY_LEDGERS
+    );
 }
 
 #[test]
 fn t24_delay_zero_rejected() {
     let s = setup();
-    let res = s.client.try_install(&s.params(0, &[]), &s.rule(RULE), &s.account);
+    let res = s
+        .client
+        .try_install(&s.params(0, &[]), &s.rule(RULE), &s.account);
     assert_contract_err(res, E::InvalidDelay);
 }
 
 #[test]
 fn t24_delay_above_max_rejected() {
     let s = setup();
-    let res = s.client.try_install(&s.params(MAX_DELAY_LEDGERS + 1, &[]), &s.rule(RULE), &s.account);
+    let res = s.client.try_install(
+        &s.params(MAX_DELAY_LEDGERS + 1, &[]),
+        &s.rule(RULE),
+        &s.account,
+    );
     assert_contract_err(res, E::InvalidDelay);
 }
 
@@ -133,7 +156,9 @@ fn t24_delay_above_max_rejected() {
 fn t24_delay_checked_before_length() {
     let s = setup();
     let list = recipients(&s.env, MAX_RECIPIENTS + 1);
-    let res = s.client.try_install(&s.params(0, &list), &s.rule(RULE), &s.account);
+    let res = s
+        .client
+        .try_install(&s.params(0, &list), &s.rule(RULE), &s.account);
     assert_contract_err(res, E::InvalidDelay);
 }
 
@@ -151,9 +176,15 @@ fn t25_empty_list_rejects_every_transfer() {
     let s = setup();
     s.install(RULE, &[]);
     let plain_to = Address::generate(&s.env);
-    assert_contract_err(s.try_enforce(RULE, &s.transfer(&plain_to, 10)), E::RecipientNotAllowed);
+    assert_contract_err(
+        s.try_enforce(RULE, &s.transfer(&plain_to, 10)),
+        E::RecipientNotAllowed,
+    );
     let muxed_to = muxed(&account_address(&s.env), 5);
-    assert_contract_err(s.try_enforce(RULE, &s.transfer(muxed_to, 10)), E::RecipientNotAllowed);
+    assert_contract_err(
+        s.try_enforce(RULE, &s.transfer(muxed_to, 10)),
+        E::RecipientNotAllowed,
+    );
 }
 
 #[test]
@@ -161,7 +192,10 @@ fn t25_max_unique_recipients_allowed() {
     let s = setup();
     let list = recipients(&s.env, MAX_RECIPIENTS);
     s.install(RULE, &list);
-    assert_eq!(s.client.get_recipients(&s.account, &RULE).len(), MAX_RECIPIENTS);
+    assert_eq!(
+        s.client.get_recipients(&s.account, &RULE).len(),
+        MAX_RECIPIENTS
+    );
 }
 
 #[test]
@@ -176,7 +210,11 @@ fn t25_plain_and_muxed_same_address_allowed() {
 fn t25_duplicate_rejected() {
     let s = setup();
     let x = Address::generate(&s.env);
-    let res = s.client.try_install(&s.params(DELAY, &[plain(&x), plain(&x)]), &s.rule(RULE), &s.account);
+    let res = s.client.try_install(
+        &s.params(DELAY, &[plain(&x), plain(&x)]),
+        &s.rule(RULE),
+        &s.account,
+    );
     assert_contract_err(res, E::DuplicateRecipient);
 }
 
@@ -186,7 +224,9 @@ fn t25_length_checked_before_duplicates() {
     let s = setup();
     let mut list = recipients(&s.env, MAX_RECIPIENTS);
     list.push(list[0].clone());
-    let res = s.client.try_install(&s.params(DELAY, &list), &s.rule(RULE), &s.account);
+    let res = s
+        .client
+        .try_install(&s.params(DELAY, &list), &s.rule(RULE), &s.account);
     assert_contract_err(res, E::TooManyRecipients);
 }
 
@@ -201,13 +241,21 @@ fn t25_malformed_start_list_element_rejected() {
         env,
         [
             (Symbol::new(env, "delay_ledgers"), DELAY.into_val(env)),
-            (Symbol::new(env, "recipients"), vec![env, 1u32].into_val(env)),
+            (
+                Symbol::new(env, "recipients"),
+                vec![env, 1u32].into_val(env),
+            ),
         ],
     );
     let res = env.try_invoke_contract::<(), Error>(
         &s.policy,
         &Symbol::new(env, "install"),
-        vec![env, params.into_val(env), s.rule(RULE).into_val(env), s.account.into_val(env)],
+        vec![
+            env,
+            params.into_val(env),
+            s.rule(RULE).into_val(env),
+            s.account.into_val(env),
+        ],
     );
     assert_contract_err(res, E::NotAllowed);
 }
@@ -230,7 +278,11 @@ fn t27_install_with_account_auth_allowed() {
     let s = setup_strict();
     let params = s.params(DELAY, &[]);
     let rule = s.rule(RULE);
-    s.mock_auth(&s.account, "install", (params.clone(), rule.clone(), s.account.clone()).into_val(&s.env));
+    s.mock_auth(
+        &s.account,
+        "install",
+        (params.clone(), rule.clone(), s.account.clone()).into_val(&s.env),
+    );
     s.client.install(&params, &rule, &s.account);
 }
 
@@ -238,5 +290,6 @@ fn t27_install_with_account_auth_allowed() {
 #[should_panic(expected = "Error(Auth, InvalidAction)")]
 fn t27_install_without_account_auth_rejected() {
     let s = setup_strict();
-    s.client.install(&s.params(DELAY, &[]), &s.rule(RULE), &s.account);
+    s.client
+        .install(&s.params(DELAY, &[]), &s.rule(RULE), &s.account);
 }

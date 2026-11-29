@@ -4,12 +4,14 @@ extern crate std;
 
 use soroban_sdk::{
     auth::Context,
+    testutils::Events as _,
     vec,
     xdr::{ContractEvent, ContractEventBody, ScAddress, ScSymbol, ScVal},
-    testutils::Events as _,
     Address, Event, IntoVal, Map, Val, Vec,
 };
-use stellar_accounts::{policies::spending_limit::SpendingLimitAccountParams, smart_account::ContextRuleType};
+use stellar_accounts::{
+    policies::spending_limit::SpendingLimitAccountParams, smart_account::ContextRuleType,
+};
 
 use super::{auth_failed, code, err_of, world, SpendingLimitClient, World, BALANCE, DELAY};
 use crate::{
@@ -30,7 +32,11 @@ fn rg_mgmt_contexts(w: &World, rule: u32, x: &Address) -> std::vec::Vec<Context>
         rg_ctx(w, "add_recipient", w.mgmt_args(rule, &plain(x))),
         rg_ctx(w, "remove_recipient", w.mgmt_args(rule, &plain(x))),
         rg_ctx(w, "uninstall", vec![env, rv, a]),
-        rg_ctx(w, "install", vec![env, w.rg_params(&[plain(x)]).into_val(env), rv, a]),
+        rg_ctx(
+            w,
+            "install",
+            vec![env, w.rg_params(&[plain(x)]).into_val(env), rv, a]
+        ),
     ]
 }
 
@@ -44,7 +50,10 @@ fn t07_owner_adds_recipient_via_admin_rule() {
     let s = w.env.ledger().sequence();
 
     w.owner_add(rule, &plain(&x));
-    assert_eq!(w.rg.get_recipient_status(&w.account, &rule, &plain(&x)), RecipientStatus::Pending(s + DELAY));
+    assert_eq!(
+        w.rg.get_recipient_status(&w.account, &rule, &plain(&x)),
+        RecipientStatus::Pending(s + DELAY)
+    );
 }
 
 #[test]
@@ -71,9 +80,21 @@ fn t07_agent_cannot_manage_recipient_guard() {
     }
 
     // End-to-end: the agent's add_recipient fails and nothing is listed.
-    w.authorize(&w.agent, rule, &w.policy, "add_recipient", w.mgmt_args(rule, &plain(&x)));
-    assert_eq!(err_of(w.rg.try_add_recipient(&w.account, &rule, &plain(&x))), auth_failed());
-    assert_eq!(w.rg.get_recipient_status(&w.account, &rule, &plain(&x)), RecipientStatus::NotListed);
+    w.authorize(
+        &w.agent,
+        rule,
+        &w.policy,
+        "add_recipient",
+        w.mgmt_args(rule, &plain(&x)),
+    );
+    assert_eq!(
+        err_of(w.rg.try_add_recipient(&w.account, &rule, &plain(&x))),
+        auth_failed()
+    );
+    assert_eq!(
+        w.rg.get_recipient_status(&w.account, &rule, &plain(&x)),
+        RecipientStatus::NotListed
+    );
 }
 
 #[test]
@@ -82,7 +103,12 @@ fn t07_agent_cannot_remove_policy_on_account() {
     let rule = w.agent_rule(&[]);
     let env = &w.env;
     let pid = w.rg_policy_id(rule);
-    let ctx = [call_ctx(env, &w.account, "remove_policy", vec![env, rule.into_val(env), pid.into_val(env)])];
+    let ctx = [call_ctx(
+        env,
+        &w.account,
+        "remove_policy",
+        vec![env, rule.into_val(env), pid.into_val(env)],
+    )];
 
     assert_eq!(w.check(&[rule], &[&w.agent], &ctx), Err(code(3002)));
     assert_eq!(w.check(&[w.admin], &[&w.agent], &ctx), Err(code(3002)));
@@ -93,7 +119,10 @@ fn t07_agent_cannot_remove_policy_on_account() {
         &[&w.owner],
         w.only(&w.threshold, w.threshold_param(1)),
     );
-    assert_eq!(w.check(&[account_admin], &[&w.agent], &ctx), Err(code(3016)));
+    assert_eq!(
+        w.check(&[account_admin], &[&w.agent], &ctx),
+        Err(code(3016))
+    );
     assert_eq!(w.rg_policy_id(rule), pid);
 }
 
@@ -106,12 +135,26 @@ fn t39_multiple_contexts_in_one_auth_entry() {
     let rule = w.agent_rule(&[plain(&x)]);
     let other = transfer_ctx(&w.env, &w.token2, &w.account, &x, 10);
 
-    assert_eq!(w.check(&[rule, rule], &[&w.agent], &[w.transfer(&x, 10), w.transfer(&x, 20)]), Ok(()));
     assert_eq!(
-        w.check(&[rule, rule], &[&w.agent], &[w.transfer(&x, 10), w.transfer(&y, 10)]),
+        w.check(
+            &[rule, rule],
+            &[&w.agent],
+            &[w.transfer(&x, 10), w.transfer(&x, 20)]
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        w.check(
+            &[rule, rule],
+            &[&w.agent],
+            &[w.transfer(&x, 10), w.transfer(&y, 10)]
+        ),
         Err(E::RecipientNotAllowed.into())
     );
-    assert_eq!(w.check(&[rule, rule], &[&w.agent], &[w.transfer(&x, 10), other]), Err(code(3002)));
+    assert_eq!(
+        w.check(&[rule, rule], &[&w.agent], &[w.transfer(&x, 10), other]),
+        Err(code(3002))
+    );
 }
 
 // ---------- T40 ----------
@@ -126,7 +169,10 @@ fn t40_expired_rule_rejected() {
     w.set_ledger(valid_until);
     assert_eq!(w.check(&[rule], &[&w.agent], &[w.transfer(&x, 10)]), Ok(()));
     w.set_ledger(valid_until + 1);
-    assert_eq!(w.check(&[rule], &[&w.agent], &[w.transfer(&x, 10)]), Err(code(3002)));
+    assert_eq!(
+        w.check(&[rule], &[&w.agent], &[w.transfer(&x, 10)]),
+        Err(code(3002))
+    );
 }
 
 // ---------- T41 ----------
@@ -136,7 +182,10 @@ fn t41_together_with_spending_limit() {
     let w = world();
     let (x, y, z) = (w.new_address(), w.new_address(), w.new_address());
     let rule = w.agent_rule(&[plain(&x)]);
-    let limit = SpendingLimitAccountParams { spending_limit: 1_000, period_ledgers: 17_280 };
+    let limit = SpendingLimitAccountParams {
+        spending_limit: 1_000,
+        period_ledgers: 17_280,
+    };
     w.add_policy_setup(rule, &w.spending, limit.into_val(&w.env));
     let sl = SpendingLimitClient::new(&w.env, &w.spending);
 
@@ -150,9 +199,15 @@ fn t41_together_with_spending_limit() {
     assert_eq!(sl.get_spending_limit_data(&rule, &w.account), history);
 
     // Over the limit to an active recipient: spending_limit refuses.
-    assert_eq!(w.check(&[rule], &[&w.agent], &[w.transfer(&x, 700)]), Err(code(3221)));
+    assert_eq!(
+        w.check(&[rule], &[&w.agent], &[w.transfer(&x, 700)]),
+        Err(code(3221))
+    );
     // Under the limit to an unlisted recipient: recipient-guard refuses.
-    assert_eq!(w.check(&[rule], &[&w.agent], &[w.transfer(&y, 10)]), Err(E::RecipientNotAllowed.into()));
+    assert_eq!(
+        w.check(&[rule], &[&w.agent], &[w.transfer(&y, 10)]),
+        Err(E::RecipientNotAllowed.into())
+    );
 }
 
 // ---------- T42 ----------
@@ -168,23 +223,49 @@ fn t42_agent_key_in_rule_on_recipient_guard_bypasses_delay() {
     let (x, y) = (w.new_address(), w.new_address());
     let rule = w.agent_rule(&[]);
     // Misconfiguration (violates integrator requirement 1): M = CallContract(recipient-guard) with the agent key.
-    let m = w.add_rule(ContextRuleType::CallContract(w.policy.clone()), None, &[&w.agent], Map::new(&w.env));
+    let m = w.add_rule(
+        ContextRuleType::CallContract(w.policy.clone()),
+        None,
+        &[&w.agent],
+        Map::new(&w.env),
+    );
     let env = &w.env;
     let s = env.ledger().sequence();
 
     agent_on_rg(&w, m, "add_recipient", w.mgmt_args(rule, &plain(&x)));
     w.rg.add_recipient(&w.account, &rule, &plain(&x));
-    assert_eq!(w.rg.get_recipient_status(&w.account, &rule, &plain(&x)), RecipientStatus::Pending(s + DELAY));
+    assert_eq!(
+        w.rg.get_recipient_status(&w.account, &rule, &plain(&x)),
+        RecipientStatus::Pending(s + DELAY)
+    );
 
     // uninstall + install with a fresh start list: no delay at all.
     let r = w.rule(rule);
-    agent_on_rg(&w, m, "uninstall", vec![env, r.into_val(env), w.account.to_val()]);
+    agent_on_rg(
+        &w,
+        m,
+        "uninstall",
+        vec![env, r.into_val(env), w.account.to_val()],
+    );
     w.rg.uninstall(&r, &w.account);
     let params = w.rg_params(&[plain(&y)]);
-    agent_on_rg(&w, m, "install", vec![env, params.into_val(env), r.into_val(env), w.account.to_val()]);
+    agent_on_rg(
+        &w,
+        m,
+        "install",
+        vec![
+            env,
+            params.into_val(env),
+            r.into_val(env),
+            w.account.to_val(),
+        ],
+    );
     w.rg.install(&params, &r, &w.account);
 
-    assert_eq!(w.rg.get_recipient_status(&w.account, &rule, &plain(&y)), RecipientStatus::Active);
+    assert_eq!(
+        w.rg.get_recipient_status(&w.account, &rule, &plain(&y)),
+        RecipientStatus::Active
+    );
     assert_eq!(w.pay(rule, &y, 10), Ok(()));
     assert_eq!(w.tok.balance(&y), 10);
 }
@@ -203,14 +284,24 @@ fn t42_without_misconfigured_rule_rejected() {
 // ---------- T43 ----------
 
 fn uninstalled_event(w: &World, rule: u32) -> ContractEvent {
-    RecipientGuardUninstalled { smart_account: w.account.clone(), context_rule_id: rule }.to_xdr(&w.env, &w.policy)
+    RecipientGuardUninstalled {
+        smart_account: w.account.clone(),
+        context_rule_id: rule,
+    }
+    .to_xdr(&w.env, &w.policy)
 }
 
 /// The owner uninstalls directly on recipient-guard; exactly our event goes out.
 fn owner_uninstall_direct(w: &World, rule: u32) {
     let env = &w.env;
     let r = w.rule(rule);
-    w.authorize(&w.owner, w.admin, &w.policy, "uninstall", vec![env, r.into_val(env), w.account.to_val()]);
+    w.authorize(
+        &w.owner,
+        w.admin,
+        &w.policy,
+        "uninstall",
+        vec![env, r.into_val(env), w.account.to_val()],
+    );
     w.rg.uninstall(&r, &w.account);
     assert_eq!(env.events().all().events(), [uninstalled_event(w, rule)]);
     assert_contract_err(w.rg.try_get_recipients(&w.account, &rule), E::NotInstalled);
@@ -221,7 +312,10 @@ fn has_policy_removed(w: &World, events: &[ContractEvent], rule: u32) -> bool {
     let ScAddress::Contract(account_id) = ScAddress::from(&w.account) else {
         panic!("smart account is a contract")
     };
-    let topics = [ScVal::Symbol(ScSymbol("policy_removed".try_into().unwrap())), ScVal::U32(rule)];
+    let topics = [
+        ScVal::Symbol(ScSymbol("policy_removed".try_into().unwrap())),
+        ScVal::U32(rule),
+    ];
     events.iter().any(|e| {
         let ContractEventBody::V0(body) = &e.body;
         e.contract_id.as_ref() == Some(&account_id) && body.topics.as_slice() == topics
@@ -238,7 +332,10 @@ fn t43_uninstall_is_recoverable() {
 
     // remove_policy still succeeds: the account's try_uninstall swallows NotInstalled.
     let pid = w.rg_policy_id(rule);
-    w.owner_on_account("remove_policy", vec![env, rule.into_val(env), pid.into_val(env)]);
+    w.owner_on_account(
+        "remove_policy",
+        vec![env, rule.into_val(env), pid.into_val(env)],
+    );
     w.sa.remove_policy(&rule, &pid);
     let all = env.events().all();
     assert!(!all.events().contains(&uninstalled_event(&w, rule)));
@@ -259,7 +356,11 @@ fn t43_remove_context_rule_after_direct_uninstall() {
     assert!(w.rule(rule).policies.first_index_of(&w.policy).is_some());
     w.owner_on_account("remove_context_rule", vec![env, rule.into_val(env)]);
     w.sa.remove_context_rule(&rule);
-    assert!(!env.events().all().events().contains(&uninstalled_event(&w, rule)));
+    assert!(!env
+        .events()
+        .all()
+        .events()
+        .contains(&uninstalled_event(&w, rule)));
     assert_eq!(err_of(w.sa.try_get_context_rule(&rule)), code(3000));
 }
 
@@ -272,13 +373,27 @@ fn t44_after_remove_policy_agent_is_unrestricted() {
     let rule = w.agent_rule(&[plain(&x)]);
     let env = &w.env;
     let (a, yv, amt) = (w.account.to_val(), y.to_val(), 10i128.into_val(env));
-    let approve = call_ctx(env, &w.token, "approve", vec![env, a, yv, amt, 1_000u32.into_val(env)]);
+    let approve = call_ctx(
+        env,
+        &w.token,
+        "approve",
+        vec![env, a, yv, amt, 1_000u32.into_val(env)],
+    );
 
-    assert_eq!(w.check(&[rule], &[&w.agent], &[w.transfer(&y, 10)]), Err(E::RecipientNotAllowed.into()));
-    assert_eq!(w.check(&[rule], &[&w.agent], core::slice::from_ref(&approve)), Err(E::NotAllowed.into()));
+    assert_eq!(
+        w.check(&[rule], &[&w.agent], &[w.transfer(&y, 10)]),
+        Err(E::RecipientNotAllowed.into())
+    );
+    assert_eq!(
+        w.check(&[rule], &[&w.agent], core::slice::from_ref(&approve)),
+        Err(E::NotAllowed.into())
+    );
 
     let pid = w.rg_policy_id(rule);
-    w.owner_on_account("remove_policy", vec![env, rule.into_val(env), pid.into_val(env)]);
+    w.owner_on_account(
+        "remove_policy",
+        vec![env, rule.into_val(env), pid.into_val(env)],
+    );
     w.sa.remove_policy(&rule, &pid);
 
     // Characterization (integrator requirement 6): both now pass.
@@ -311,10 +426,15 @@ fn t45_rule_ids_not_reused() {
     assert_ne!(r2, r1);
     assert_contract_err(w.rg.try_get_recipients(&w.account, &r2), E::NotInstalled);
     assert_contract_err(w.rg.try_get_delay_ledgers(&w.account, &r2), E::NotInstalled);
-    assert_contract_err(w.rg.try_get_recipient_status(&w.account, &r2, &plain(&x)), E::NotInstalled);
+    assert_contract_err(
+        w.rg.try_get_recipient_status(&w.account, &r2, &plain(&x)),
+        E::NotInstalled,
+    );
 
     let rule = w.rule(r2);
     let signers = vec![env, w.agent.signer.clone()];
-    let res = env.as_contract(&w.account, || w.rg.try_enforce(&w.transfer(&x, 10), &signers, &rule, &w.account));
+    let res = env.as_contract(&w.account, || {
+        w.rg.try_enforce(&w.transfer(&x, 10), &signers, &rule, &w.account)
+    });
     assert_contract_err(res, E::NotInstalled);
 }

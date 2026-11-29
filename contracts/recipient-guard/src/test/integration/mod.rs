@@ -68,8 +68,6 @@ use stellar_accounts::{
 use super::{account_address, transfer_ctx, DELAY, START};
 use crate::{Recipient, RecipientGuard, RecipientGuardClient, RecipientGuardParams};
 
-
-
 mod account;
 mod policy;
 mod smoke;
@@ -125,7 +123,13 @@ pub struct SimpleThreshold;
 impl Policy for SimpleThreshold {
     type AccountParams = SimpleThresholdAccountParams;
 
-    fn enforce(e: &Env, context: Context, signers: Vec<Signer>, rule: ContextRule, account: Address) {
+    fn enforce(
+        e: &Env,
+        context: Context,
+        signers: Vec<Signer>,
+        rule: ContextRule,
+        account: Address,
+    ) {
         simple_threshold::enforce(e, &context, &signers, &rule, &account)
     }
 
@@ -145,7 +149,13 @@ pub struct SpendingLimit;
 impl Policy for SpendingLimit {
     type AccountParams = SpendingLimitAccountParams;
 
-    fn enforce(e: &Env, context: Context, signers: Vec<Signer>, rule: ContextRule, account: Address) {
+    fn enforce(
+        e: &Env,
+        context: Context,
+        signers: Vec<Signer>,
+        rule: ContextRule,
+        account: Address,
+    ) {
         spending_limit::enforce(e, &context, &signers, &rule, &account)
     }
 
@@ -160,7 +170,11 @@ impl Policy for SpendingLimit {
 
 #[contractimpl]
 impl SpendingLimit {
-    pub fn get_spending_limit_data(e: Env, context_rule_id: u32, account: Address) -> SpendingLimitData {
+    pub fn get_spending_limit_data(
+        e: Env,
+        context_rule_id: u32,
+        account: Address,
+    ) -> SpendingLimitData {
         spending_limit::get_spending_limit_data(&e, context_rule_id, &account)
     }
 }
@@ -177,7 +191,10 @@ impl Key {
     fn new(env: &Env, verifier: &Address, seed: u8) -> Self {
         let sk = SigningKey::from_bytes(&[seed; 32]);
         let public_key = Bytes::from_array(env, sk.verifying_key().as_bytes());
-        Key { signer: Signer::External(verifier.clone(), public_key), sk }
+        Key {
+            signer: Signer::External(verifier.clone(), public_key),
+            sk,
+        }
     }
 
     pub fn sign(&self, env: &Env, message: &BytesN<32>) -> Bytes {
@@ -255,7 +272,12 @@ pub fn world() -> World {
         spending,
         env,
     };
-    let admin = w.add_rule(ContextRuleType::Default, None, &[&w.owner], Map::new(&w.env));
+    let admin = w.add_rule(
+        ContextRuleType::Default,
+        None,
+        &[&w.owner],
+        Map::new(&w.env),
+    );
     World { admin, ..w }
 }
 
@@ -286,11 +308,20 @@ impl World {
             panic!("not an account address")
         };
         let add = |key: LedgerKey, data: LedgerEntryData| {
-            let entry = LedgerEntry { data, last_modified_ledger_seq: 0, ext: LedgerEntryExt::V0 };
-            self.env.host().add_ledger_entry(&Rc::new(key), &Rc::new(entry), None).unwrap();
+            let entry = LedgerEntry {
+                data,
+                last_modified_ledger_seq: 0,
+                ext: LedgerEntryExt::V0,
+            };
+            self.env
+                .host()
+                .add_ledger_entry(&Rc::new(key), &Rc::new(entry), None)
+                .unwrap();
         };
         add(
-            LedgerKey::Account(LedgerKeyAccount { account_id: account_id.clone() }),
+            LedgerKey::Account(LedgerKeyAccount {
+                account_id: account_id.clone(),
+            }),
             LedgerEntryData::Account(AccountEntry {
                 account_id: account_id.clone(),
                 balance: 0,
@@ -310,7 +341,10 @@ impl World {
             Asset::CreditAlphanum12(a) => TrustLineAsset::CreditAlphanum12(a),
         };
         add(
-            LedgerKey::Trustline(LedgerKeyTrustLine { account_id: account_id.clone(), asset: asset.clone() }),
+            LedgerKey::Trustline(LedgerKeyTrustLine {
+                account_id: account_id.clone(),
+                asset: asset.clone(),
+            }),
             LedgerEntryData::Trustline(TrustLineEntry {
                 account_id,
                 asset,
@@ -337,13 +371,22 @@ impl World {
         let signers = Vec::from_iter(&self.env, signers.iter().map(|k| k.signer.clone()));
         let name = String::from_str(&self.env, "rule");
         self.env.as_contract(&self.account, || {
-            add_context_rule(&self.env, &context_type, &name, valid_until, &signers, &policies).id
+            add_context_rule(
+                &self.env,
+                &context_type,
+                &name,
+                valid_until,
+                &signers,
+                &policies,
+            )
+            .id
         })
     }
 
     /// `add_policy` run as the account; returns the policy id.
     pub fn add_policy_setup(&self, rule: u32, policy: &Address, param: Val) -> u32 {
-        self.env.as_contract(&self.account, || add_policy(&self.env, rule, policy, param))
+        self.env
+            .as_contract(&self.account, || add_policy(&self.env, rule, policy, param))
     }
 
     pub fn threshold_param(&self, threshold: u32) -> Val {
@@ -355,7 +398,10 @@ impl World {
     }
 
     pub fn rg_params(&self, recipients: &[Recipient]) -> RecipientGuardParams {
-        RecipientGuardParams { delay_ledgers: DELAY, recipients: Vec::from_slice(&self.env, recipients) }
+        RecipientGuardParams {
+            delay_ledgers: DELAY,
+            recipients: Vec::from_slice(&self.env, recipients),
+        }
     }
 
     pub fn only(&self, policy: &Address, param: Val) -> Map<Address, Val> {
@@ -369,7 +415,12 @@ impl World {
         self.agent_rule_with(None, &[&self.agent], recipients)
     }
 
-    pub fn agent_rule_with(&self, valid_until: Option<u32>, signers: &[&Key], recipients: &[Recipient]) -> u32 {
+    pub fn agent_rule_with(
+        &self,
+        valid_until: Option<u32>,
+        signers: &[&Key],
+        recipients: &[Recipient],
+    ) -> u32 {
         let rule = self.add_rule(
             ContextRuleType::CallContract(self.token.clone()),
             valid_until,
@@ -397,9 +448,17 @@ impl World {
     }
 
     /// Each key signs the real digest.
-    pub fn check(&self, rule_ids: &[u32], keys: &[&Key], contexts: &[Context]) -> Result<(), Error> {
+    pub fn check(
+        &self,
+        rule_ids: &[u32],
+        keys: &[&Key],
+        contexts: &[Context],
+    ) -> Result<(), Error> {
         let digest = self.digest(rule_ids);
-        let sigs = keys.iter().map(|k| (k.signer.clone(), k.sign(&self.env, &digest))).collect();
+        let sigs = keys
+            .iter()
+            .map(|k| (k.signer.clone(), k.sign(&self.env, &digest)))
+            .collect();
         self.check_sigs(rule_ids, sigs, contexts)
     }
 
@@ -438,7 +497,14 @@ impl World {
     // ----- route 2: end-to-end with a real SorobanAuthorizationEntry -----
 
     /// Next call: `key` signs `contract.fn_name(args)` for the account under `rule`.
-    pub fn authorize(&self, key: &Key, rule: u32, contract: &Address, fn_name: &str, args: Vec<Val>) {
+    pub fn authorize(
+        &self,
+        key: &Key,
+        rule: u32,
+        contract: &Address,
+        fn_name: &str,
+        args: Vec<Val>,
+    ) {
         self.authorize_by(key, key, rule, contract, fn_name, args);
     }
 
@@ -463,27 +529,56 @@ impl World {
             context_rule_ids: vec![env, rule],
         };
         let payload = AuthPayload {
-            signers: Map::from_array(env, [(signer.signer.clone(), signing_key.sign(env, &preimage.digest(env)))]),
+            signers: Map::from_array(
+                env,
+                [(
+                    signer.signer.clone(),
+                    signing_key.sign(env, &preimage.digest(env)),
+                )],
+            ),
             context_rule_ids: vec![env, rule],
         };
-        env.set_auths(&[auth_entry(&self.account, nonce, expiration, to_scval(env, payload), invocation)]);
+        env.set_auths(&[auth_entry(
+            &self.account,
+            nonce,
+            expiration,
+            to_scval(env, payload),
+            invocation,
+        )]);
     }
 
     /// Arguments of `add_recipient` / `remove_recipient` for this account.
     pub fn mgmt_args(&self, rule: u32, recipient: &Recipient) -> Vec<Val> {
         let env = &self.env;
-        vec![env, self.account.into_val(env), rule.into_val(env), recipient.into_val(env)]
+        vec![
+            env,
+            self.account.into_val(env),
+            rule.into_val(env),
+            recipient.into_val(env),
+        ]
     }
 
     /// The owner adds `recipient` end-to-end through the `ADMIN` rule.
     pub fn owner_add(&self, rule: u32, recipient: &Recipient) {
-        self.authorize(&self.owner, self.admin, &self.policy, "add_recipient", self.mgmt_args(rule, recipient));
+        self.authorize(
+            &self.owner,
+            self.admin,
+            &self.policy,
+            "add_recipient",
+            self.mgmt_args(rule, recipient),
+        );
         self.rg.add_recipient(&self.account, &rule, recipient);
     }
 
     /// The owner removes `recipient` end-to-end through the `ADMIN` rule.
     pub fn owner_remove(&self, rule: u32, recipient: &Recipient) {
-        self.authorize(&self.owner, self.admin, &self.policy, "remove_recipient", self.mgmt_args(rule, recipient));
+        self.authorize(
+            &self.owner,
+            self.admin,
+            &self.policy,
+            "remove_recipient",
+            self.mgmt_args(rule, recipient),
+        );
         self.rg.remove_recipient(&self.account, &rule, recipient);
     }
 
@@ -495,7 +590,8 @@ impl World {
     /// The account-wide policy id of recipient-guard on `rule`.
     pub fn rg_policy_id(&self, rule: u32) -> u32 {
         let r = self.rule(rule);
-        r.policy_ids.get_unchecked(r.policies.first_index_of(&self.policy).unwrap())
+        r.policy_ids
+            .get_unchecked(r.policies.first_index_of(&self.policy).unwrap())
     }
 
     /// The agent pays `to` end-to-end under `rule`. On failure: the error the
@@ -503,7 +599,12 @@ impl World {
     pub fn pay(&self, rule: u32, to: impl Into<MuxedAddress>, amount: i128) -> Result<(), Error> {
         let to: MuxedAddress = to.into();
         let env = &self.env;
-        let args = vec![env, self.account.into_val(env), to.into_val(env), amount.into_val(env)];
+        let args = vec![
+            env,
+            self.account.into_val(env),
+            to.into_val(env),
+            amount.into_val(env),
+        ];
         self.authorize(&self.agent, rule, &self.token, "transfer", args);
         match self.tok.try_transfer(&self.account, &to, &amount) {
             Ok(_) => Ok(()),
@@ -519,7 +620,12 @@ fn to_scval<T: IntoVal<Env, Val>>(e: &Env, value: T) -> ScVal {
     ScVal::try_from_val(e, &value.into_val(e)).unwrap()
 }
 
-fn contract_fn(e: &Env, contract: &Address, name: &str, args: Vec<Val>) -> SorobanAuthorizedInvocation {
+fn contract_fn(
+    e: &Env,
+    contract: &Address,
+    name: &str,
+    args: Vec<Val>,
+) -> SorobanAuthorizedInvocation {
     let args: std::vec::Vec<ScVal> = args.iter().map(|v| to_scval(e, v)).collect();
     SorobanAuthorizedInvocation {
         function: SorobanAuthorizedFunction::ContractFn(InvokeContractArgs {
@@ -531,7 +637,12 @@ fn contract_fn(e: &Env, contract: &Address, name: &str, args: Vec<Val>) -> Sorob
     }
 }
 
-fn signature_payload(e: &Env, nonce: i64, expiration: u32, invocation: &SorobanAuthorizedInvocation) -> BytesN<32> {
+fn signature_payload(
+    e: &Env,
+    nonce: i64,
+    expiration: u32,
+    invocation: &SorobanAuthorizedInvocation,
+) -> BytesN<32> {
     let preimage = HashIdPreimage::SorobanAuthorization(HashIdPreimageSorobanAuthorization {
         network_id: XdrHash(e.ledger().network_id().to_array()),
         nonce,

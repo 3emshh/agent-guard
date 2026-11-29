@@ -5,7 +5,6 @@ use soroban_sdk::{
         Context, ContractExecutable, CreateContractHostFnContext,
         CreateContractWithConstructorHostFnContext,
     },
-
     vec, Address, BytesN, IntoVal, Vec,
 };
 use stellar_accounts::smart_account::ContextRuleType;
@@ -39,7 +38,10 @@ fn t01_unlisted_recipient_rejected() {
     let x = Address::generate(&s.env);
     let y = Address::generate(&s.env);
     s.install(RULE, &[plain(&x)]);
-    assert_contract_err(s.try_enforce(RULE, &s.transfer(&y, 10)), E::RecipientNotAllowed);
+    assert_contract_err(
+        s.try_enforce(RULE, &s.transfer(&y, 10)),
+        E::RecipientNotAllowed,
+    );
 }
 
 // ---------- T02: active before the delay ----------
@@ -61,7 +63,10 @@ fn t02_recipient_pending_before_active_from() {
     s.install(RULE, &[]);
     s.client.add_recipient(&s.account, &RULE, &plain(&x));
     s.set_ledger(START + DELAY - 1);
-    assert_contract_err(s.try_enforce(RULE, &s.transfer(&x, 10)), E::RecipientPending);
+    assert_contract_err(
+        s.try_enforce(RULE, &s.transfer(&x, 10)),
+        E::RecipientPending,
+    );
 }
 
 // ---------- T03: muxed address, exact match ----------
@@ -109,7 +114,10 @@ fn t03_muxed_entry_rejects_plain_address() {
     let s = setup();
     let g = account_address(&s.env);
     s.install(RULE, &[muxed_entry(&g, 5)]);
-    assert_contract_err(s.try_enforce(RULE, &s.transfer(&g, 10)), E::RecipientNotAllowed);
+    assert_contract_err(
+        s.try_enforce(RULE, &s.transfer(&g, 10)),
+        E::RecipientNotAllowed,
+    );
 }
 
 // ---------- T04: other function ----------
@@ -133,7 +141,13 @@ fn t04_approve_rejected() {
         env,
         &s.token,
         "approve",
-        vec![env, s.account.into_val(env), x.into_val(env), 10i128.into_val(env), 2_000u32.into_val(env)],
+        vec![
+            env,
+            s.account.into_val(env),
+            x.into_val(env),
+            10i128.into_val(env),
+            2_000u32.into_val(env),
+        ],
     );
     assert_contract_err(s.try_enforce(RULE, &ctx), E::NotAllowed);
 }
@@ -149,7 +163,13 @@ fn t04_transfer_from_rejected() {
         env,
         &s.token,
         "transfer_from",
-        vec![env, s.account.into_val(env), s.account.into_val(env), x.into_val(env), 10i128.into_val(env)],
+        vec![
+            env,
+            s.account.into_val(env),
+            s.account.into_val(env),
+            x.into_val(env),
+            10i128.into_val(env),
+        ],
     );
     assert_contract_err(s.try_enforce(RULE, &ctx), E::NotAllowed);
 }
@@ -161,7 +181,12 @@ fn t04_burn_rejected() {
     s.install(RULE, &[plain(&x)]);
     let env = &s.env;
     // burn(from, amount)
-    let ctx = call_ctx(env, &s.token, "burn", vec![env, s.account.into_val(env), 10i128.into_val(env)]);
+    let ctx = call_ctx(
+        env,
+        &s.token,
+        "burn",
+        vec![env, s.account.into_val(env), 10i128.into_val(env)],
+    );
     assert_contract_err(s.try_enforce(RULE, &ctx), E::NotAllowed);
 }
 
@@ -224,7 +249,10 @@ fn t06_amount_min_rejected() {
     let s = setup();
     let x = Address::generate(&s.env);
     s.install(RULE, &[plain(&x)]);
-    assert_contract_err(s.try_enforce(RULE, &s.transfer(&x, i128::MIN)), E::InvalidAmount);
+    assert_contract_err(
+        s.try_enforce(RULE, &s.transfer(&x, i128::MIN)),
+        E::InvalidAmount,
+    );
 }
 
 // ---------- T08: signer set ----------
@@ -235,7 +263,8 @@ fn t08_single_signer_allowed() {
     let x = Address::generate(&s.env);
     s.install(RULE, &[plain(&x)]);
     let signers = vec![&s.env, s.agent.clone()];
-    s.client.enforce(&s.transfer(&x, 10), &signers, &s.rule(RULE), &s.account);
+    s.client
+        .enforce(&s.transfer(&x, 10), &signers, &s.rule(RULE), &s.account);
 }
 
 #[test]
@@ -248,7 +277,8 @@ fn t08_two_signers_allowed() {
     rule.signers.push_back(b.clone());
     rule.signer_ids.push_back(1);
     let signers = vec![&s.env, s.agent.clone(), b];
-    s.client.enforce(&s.transfer(&x, 10), &signers, &rule, &s.account);
+    s.client
+        .enforce(&s.transfer(&x, 10), &signers, &rule, &s.account);
 }
 
 // Integrator requirement 4 (SPEC §2): any signer of the rule may pay, also one added after install.
@@ -262,7 +292,8 @@ fn t08_other_rule_signer_allowed() {
     rule.signers.push_back(b.clone());
     rule.signer_ids.push_back(1);
     let signers = vec![&s.env, b];
-    s.client.enforce(&s.transfer(&x, 10), &signers, &rule, &s.account);
+    s.client
+        .enforce(&s.transfer(&x, 10), &signers, &rule, &s.account);
 }
 
 #[test]
@@ -270,7 +301,12 @@ fn t08_empty_signers_rejected() {
     let s = setup();
     let x = Address::generate(&s.env);
     s.install(RULE, &[plain(&x)]);
-    let res = s.client.try_enforce(&s.transfer(&x, 10), &Vec::new(&s.env), &s.rule(RULE), &s.account);
+    let res = s.client.try_enforce(
+        &s.transfer(&x, 10),
+        &Vec::new(&s.env),
+        &s.rule(RULE),
+        &s.account,
+    );
     assert_contract_err(res, E::NoSigners);
 }
 
@@ -326,7 +362,10 @@ fn t10_other_rule_rejected() {
     let x = Address::generate(&s.env);
     s.install(1, &[plain(&x)]);
     s.install(2, &[]);
-    assert_contract_err(s.try_enforce(2, &s.transfer(&x, 10)), E::RecipientNotAllowed);
+    assert_contract_err(
+        s.try_enforce(2, &s.transfer(&x, 10)),
+        E::RecipientNotAllowed,
+    );
 }
 
 // ---------- T16: other `from` ----------
@@ -362,7 +401,12 @@ fn t16_muxed_from_rejected() {
         env,
         &s.token,
         "transfer",
-        vec![env, muxed(&a, 1).into_val(env), x.into_val(env), 10i128.into_val(env)],
+        vec![
+            env,
+            muxed(&a, 1).into_val(env),
+            x.into_val(env),
+            10i128.into_val(env),
+        ],
     );
     let res = s.client.try_enforce(&ctx, &s.signers(), &s.rule(RULE), &a);
     assert_contract_err(res, E::NotAllowed);
@@ -393,7 +437,11 @@ fn t18_enforce_with_account_auth_allowed() {
     let x = Address::generate(&s.env);
     let params = s.params(DELAY, &[plain(&x)]);
     let rule = s.rule(RULE);
-    s.mock_auth(&s.account, "install", (params.clone(), rule.clone(), s.account.clone()).into_val(&s.env));
+    s.mock_auth(
+        &s.account,
+        "install",
+        (params.clone(), rule.clone(), s.account.clone()).into_val(&s.env),
+    );
     s.client.install(&params, &rule, &s.account);
 
     let ctx = s.transfer(&x, 10);
@@ -401,7 +449,13 @@ fn t18_enforce_with_account_auth_allowed() {
     s.mock_auth(
         &s.account,
         "enforce",
-        (ctx.clone(), signers.clone(), rule.clone(), s.account.clone()).into_val(&s.env),
+        (
+            ctx.clone(),
+            signers.clone(),
+            rule.clone(),
+            s.account.clone(),
+        )
+            .into_val(&s.env),
     );
     s.client.enforce(&ctx, &signers, &rule, &s.account);
 }
@@ -413,7 +467,11 @@ fn t18_enforce_without_account_auth_rejected() {
     let x = Address::generate(&s.env);
     let params = s.params(DELAY, &[plain(&x)]);
     let rule = s.rule(RULE);
-    s.mock_auth(&s.account, "install", (params.clone(), rule.clone(), s.account.clone()).into_val(&s.env));
+    s.mock_auth(
+        &s.account,
+        "install",
+        (params.clone(), rule.clone(), s.account.clone()).into_val(&s.env),
+    );
     s.client.install(&params, &rule, &s.account);
 
     // No auth mocked for `enforce`.
@@ -429,11 +487,16 @@ fn t21_auth_checked_before_empty_signers() {
     let x = Address::generate(&s.env);
     let params = s.params(DELAY, &[plain(&x)]);
     let rule = s.rule(RULE);
-    s.mock_auth(&s.account, "install", (params.clone(), rule.clone(), s.account.clone()).into_val(&s.env));
+    s.mock_auth(
+        &s.account,
+        "install",
+        (params.clone(), rule.clone(), s.account.clone()).into_val(&s.env),
+    );
     s.client.install(&params, &rule, &s.account);
 
     s.env.mock_auths(&[]);
-    s.client.enforce(&s.transfer(&x, 10), &Vec::new(&s.env), &rule, &s.account);
+    s.client
+        .enforce(&s.transfer(&x, 10), &Vec::new(&s.env), &rule, &s.account);
 }
 
 // ---------- T19: context type ----------
@@ -476,7 +539,9 @@ fn t19_enforce_on_default_rule_rejected() {
     let x = Address::generate(&s.env);
     s.install(RULE, &[plain(&x)]);
     let rule = s.rule_of_type(RULE, ContextRuleType::Default);
-    let res = s.client.try_enforce(&s.transfer(&x, 10), &s.signers(), &rule, &s.account);
+    let res = s
+        .client
+        .try_enforce(&s.transfer(&x, 10), &s.signers(), &rule, &s.account);
     assert_contract_err(res, E::NotAllowed);
 }
 
@@ -492,7 +557,12 @@ fn t20_well_formed_args_allowed() {
         env,
         &s.token,
         "transfer",
-        vec![env, s.account.into_val(env), x.into_val(env), 10i128.into_val(env)],
+        vec![
+            env,
+            s.account.into_val(env),
+            x.into_val(env),
+            10i128.into_val(env),
+        ],
     );
     s.enforce(RULE, &ctx);
 }
@@ -503,7 +573,12 @@ fn t20_two_args_rejected() {
     let x = Address::generate(&s.env);
     s.install(RULE, &[plain(&x)]);
     let env = &s.env;
-    let ctx = call_ctx(env, &s.token, "transfer", vec![env, s.account.into_val(env), x.into_val(env)]);
+    let ctx = call_ctx(
+        env,
+        &s.token,
+        "transfer",
+        vec![env, s.account.into_val(env), x.into_val(env)],
+    );
     assert_contract_err(s.try_enforce(RULE, &ctx), E::NotAllowed);
 }
 
@@ -517,7 +592,13 @@ fn t20_four_args_rejected() {
         env,
         &s.token,
         "transfer",
-        vec![env, s.account.into_val(env), x.into_val(env), 10i128.into_val(env), 1u32.into_val(env)],
+        vec![
+            env,
+            s.account.into_val(env),
+            x.into_val(env),
+            10i128.into_val(env),
+            1u32.into_val(env),
+        ],
     );
     assert_contract_err(s.try_enforce(RULE, &ctx), E::NotAllowed);
 }
@@ -532,7 +613,12 @@ fn t20_to_not_address_rejected() {
         env,
         &s.token,
         "transfer",
-        vec![env, s.account.into_val(env), 7i128.into_val(env), 10i128.into_val(env)],
+        vec![
+            env,
+            s.account.into_val(env),
+            7i128.into_val(env),
+            10i128.into_val(env),
+        ],
     );
     assert_contract_err(s.try_enforce(RULE, &ctx), E::NotAllowed);
 }
@@ -547,7 +633,12 @@ fn t20_amount_not_i128_rejected() {
         env,
         &s.token,
         "transfer",
-        vec![env, s.account.into_val(env), x.into_val(env), x.into_val(env)],
+        vec![
+            env,
+            s.account.into_val(env),
+            x.into_val(env),
+            x.into_val(env),
+        ],
     );
     assert_contract_err(s.try_enforce(RULE, &ctx), E::NotAllowed);
 }
@@ -562,7 +653,12 @@ fn t20_from_not_address_rejected() {
         env,
         &s.token,
         "transfer",
-        vec![env, 1u32.into_val(env), x.into_val(env), 10i128.into_val(env)],
+        vec![
+            env,
+            1u32.into_val(env),
+            x.into_val(env),
+            10i128.into_val(env),
+        ],
     );
     assert_contract_err(s.try_enforce(RULE, &ctx), E::NotAllowed);
 }
@@ -575,8 +671,12 @@ fn t21_empty_signers_checked_before_recipient() {
     let x = Address::generate(&s.env);
     let unknown = Address::generate(&s.env);
     s.install(RULE, &[plain(&x)]);
-    let res =
-        s.client.try_enforce(&s.transfer(&unknown, 10), &Vec::new(&s.env), &s.rule(RULE), &s.account);
+    let res = s.client.try_enforce(
+        &s.transfer(&unknown, 10),
+        &Vec::new(&s.env),
+        &s.rule(RULE),
+        &s.account,
+    );
     assert_contract_err(res, E::NoSigners);
 }
 
@@ -590,7 +690,13 @@ fn t21_function_checked_before_amount() {
         env,
         &s.token,
         "approve",
-        vec![env, s.account.into_val(env), x.into_val(env), 0i128.into_val(env), 2_000u32.into_val(env)],
+        vec![
+            env,
+            s.account.into_val(env),
+            x.into_val(env),
+            0i128.into_val(env),
+            2_000u32.into_val(env),
+        ],
     );
     assert_contract_err(s.try_enforce(RULE, &ctx), E::NotAllowed);
 }
@@ -600,7 +706,12 @@ fn t21_function_checked_before_amount() {
 fn t21_empty_signers_checked_before_not_installed() {
     let s = setup();
     let x = Address::generate(&s.env);
-    let res = s.client.try_enforce(&s.transfer(&x, 10), &Vec::new(&s.env), &s.rule(RULE), &s.account);
+    let res = s.client.try_enforce(
+        &s.transfer(&x, 10),
+        &Vec::new(&s.env),
+        &s.rule(RULE),
+        &s.account,
+    );
     assert_contract_err(res, E::NoSigners);
 }
 
@@ -614,7 +725,13 @@ fn t21_not_installed_checked_before_function() {
         env,
         &s.token,
         "approve",
-        vec![env, s.account.into_val(env), x.into_val(env), 10i128.into_val(env), 2_000u32.into_val(env)],
+        vec![
+            env,
+            s.account.into_val(env),
+            x.into_val(env),
+            10i128.into_val(env),
+            2_000u32.into_val(env),
+        ],
     );
     assert_contract_err(s.try_enforce(RULE, &ctx), E::NotInstalled);
 }
@@ -626,7 +743,10 @@ fn t21_amount_checked_before_recipient() {
     let x = Address::generate(&s.env);
     let unknown = Address::generate(&s.env);
     s.install(RULE, &[plain(&x)]);
-    assert_contract_err(s.try_enforce(RULE, &s.transfer(&unknown, 0)), E::InvalidAmount);
+    assert_contract_err(
+        s.try_enforce(RULE, &s.transfer(&unknown, 0)),
+        E::InvalidAmount,
+    );
 }
 
 // Check 10 before check 11: `to` is an `i128`, amount is 0.
@@ -640,7 +760,12 @@ fn t21_amount_checked_before_to_decode() {
         env,
         &s.token,
         "transfer",
-        vec![env, s.account.into_val(env), 7i128.into_val(env), 0i128.into_val(env)],
+        vec![
+            env,
+            s.account.into_val(env),
+            7i128.into_val(env),
+            0i128.into_val(env),
+        ],
     );
     assert_contract_err(s.try_enforce(RULE, &ctx), E::InvalidAmount);
 }

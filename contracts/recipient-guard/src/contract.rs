@@ -9,7 +9,9 @@ use stellar_accounts::{
 
 use crate::{
     errors::RecipientGuardError,
-    events::{RecipientAdded, RecipientGuardInstalled, RecipientGuardUninstalled, RecipientRemoved},
+    events::{
+        RecipientAdded, RecipientGuardInstalled, RecipientGuardUninstalled, RecipientRemoved,
+    },
     types::{
         Recipient, RecipientGuardData, RecipientGuardParams, RecipientGuardStorageKey,
         RecipientStatus, MAX_DELAY_LEDGERS, MAX_RECIPIENTS, TTL_EXTEND_TO, TTL_THRESHOLD,
@@ -28,7 +30,9 @@ fn key(smart_account: &Address, context_rule_id: u32) -> RecipientGuardStorageKe
 }
 
 fn extend_ttl(e: &Env, key: &RecipientGuardStorageKey) {
-    e.storage().persistent().extend_ttl(key, TTL_THRESHOLD, TTL_EXTEND_TO);
+    e.storage()
+        .persistent()
+        .extend_ttl(key, TTL_THRESHOLD, TTL_EXTEND_TO);
 }
 
 /// Reads the entry or fails with `NotInstalled`. Does not extend the TTL:
@@ -117,7 +121,10 @@ impl Policy for RecipientGuard {
         }
         // `MuxedAddress` accepts both plain and muxed `to` (NOTES §9, §11 B1).
         let to: MuxedAddress = arg(e, &args, 1); // 11
-        let recipient = Recipient { address: to.address(), id: to.id() };
+        let recipient = Recipient {
+            address: to.address(),
+            id: to.id(),
+        };
         let Some(active_from) = data.recipients.get(recipient) else {
             fail(e, RecipientNotAllowed) // 12
         };
@@ -166,7 +173,14 @@ impl Policy for RecipientGuard {
             recipients.set(recipient, now);
         }
 
-        save(e, &key, &RecipientGuardData { delay_ledgers, recipients });
+        save(
+            e,
+            &key,
+            &RecipientGuardData {
+                delay_ledgers,
+                recipients,
+            },
+        );
         RecipientGuardInstalled {
             smart_account,
             context_rule_id: context_rule.id,
@@ -185,13 +199,22 @@ impl Policy for RecipientGuard {
             fail(e, RecipientGuardError::NotInstalled);
         }
         e.storage().persistent().remove(&key);
-        RecipientGuardUninstalled { smart_account, context_rule_id: context_rule.id }.publish(e);
+        RecipientGuardUninstalled {
+            smart_account,
+            context_rule_id: context_rule.id,
+        }
+        .publish(e);
     }
 }
 
 #[contractimpl]
 impl RecipientGuard {
-    pub fn add_recipient(e: Env, smart_account: Address, context_rule_id: u32, recipient: Recipient) {
+    pub fn add_recipient(
+        e: Env,
+        smart_account: Address,
+        context_rule_id: u32,
+        recipient: Recipient,
+    ) {
         smart_account.require_auth();
 
         let key = key(&smart_account, context_rule_id);
@@ -210,7 +233,13 @@ impl RecipientGuard {
 
         data.recipients.set(recipient.clone(), active_from);
         save(&e, &key, &data);
-        RecipientAdded { smart_account, context_rule_id, recipient, active_from }.publish(&e);
+        RecipientAdded {
+            smart_account,
+            context_rule_id,
+            recipient,
+            active_from,
+        }
+        .publish(&e);
     }
 
     pub fn remove_recipient(
@@ -230,10 +259,20 @@ impl RecipientGuard {
 
         data.recipients.remove(recipient.clone());
         save(&e, &key, &data);
-        RecipientRemoved { smart_account, context_rule_id, recipient, previous_status }.publish(&e);
+        RecipientRemoved {
+            smart_account,
+            context_rule_id,
+            recipient,
+            previous_status,
+        }
+        .publish(&e);
     }
 
-    pub fn get_recipients(e: Env, smart_account: Address, context_rule_id: u32) -> Map<Recipient, u32> {
+    pub fn get_recipients(
+        e: Env,
+        smart_account: Address,
+        context_rule_id: u32,
+    ) -> Map<Recipient, u32> {
         read(&e, &smart_account, context_rule_id).recipients
     }
 

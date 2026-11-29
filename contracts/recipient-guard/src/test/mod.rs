@@ -9,8 +9,7 @@ use core::fmt::Debug;
 use soroban_sdk::{
     auth::{Context, ContractContext},
     testutils::{Address as _, Ledger, MockAuth, MockAuthInvoke, MuxedAddress as _},
-    vec,
-    Address, Bytes, Env, Error, IntoVal, MuxedAddress, String, Symbol, Val, Vec,
+    vec, Address, Bytes, Env, Error, IntoVal, MuxedAddress, String, Symbol, Val, Vec,
 };
 use stellar_accounts::smart_account::{ContextRule, ContextRuleType, Signer};
 
@@ -20,8 +19,8 @@ use crate::{
 };
 
 mod enforce;
-mod integration;
 mod install;
+mod integration;
 mod manage;
 mod misc;
 
@@ -115,7 +114,8 @@ impl Setup {
     }
 
     pub fn install_for(&self, account: &Address, id: u32, delay: u32, recipients: &[Recipient]) {
-        self.client.install(&self.params(delay, recipients), &self.rule(id), account);
+        self.client
+            .install(&self.params(delay, recipients), &self.rule(id), account);
     }
 
     /// `transfer(account, to, amount)` on the rule's token.
@@ -125,15 +125,18 @@ impl Setup {
 
     /// Enforce on `self.account` / rule `id` with the agent as signer; panics on error.
     pub fn enforce(&self, id: u32, context: &Context) {
-        self.client.enforce(context, &self.signers(), &self.rule(id), &self.account);
+        self.client
+            .enforce(context, &self.signers(), &self.rule(id), &self.account);
     }
 
     pub fn try_enforce(
         &self,
         id: u32,
         context: &Context,
-    ) -> Result<Result<(), soroban_sdk::ConversionError>, Result<Error, soroban_sdk::InvokeError>> {
-        self.client.try_enforce(context, &self.signers(), &self.rule(id), &self.account)
+    ) -> Result<Result<(), soroban_sdk::ConversionError>, Result<Error, soroban_sdk::InvokeError>>
+    {
+        self.client
+            .try_enforce(context, &self.signers(), &self.rule(id), &self.account)
     }
 
     pub fn set_ledger(&self, seq: u32) {
@@ -178,7 +181,12 @@ pub fn transfer_ctx(
         env,
         token,
         "transfer",
-        vec![env, from.into_val(env), to.into_val(env), amount.into_val(env)],
+        vec![
+            env,
+            from.into_val(env),
+            to.into_val(env),
+            amount.into_val(env),
+        ],
     )
 }
 
@@ -190,11 +198,17 @@ pub fn ed25519_signer(env: &Env, verifier: &Address, seed: u8) -> Signer {
 
 /// Plain (non-muxed) allowlist entry.
 pub fn plain(address: &Address) -> Recipient {
-    Recipient { address: address.clone(), id: None }
+    Recipient {
+        address: address.clone(),
+        id: None,
+    }
 }
 
 pub fn muxed_entry(address: &Address, id: u64) -> Recipient {
-    Recipient { address: address.clone(), id: Some(id) }
+    Recipient {
+        address: address.clone(),
+        id: Some(id),
+    }
 }
 
 /// A fresh account (G) address; muxing only works on account addresses in SDK 28.
