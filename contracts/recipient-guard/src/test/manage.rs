@@ -72,6 +72,18 @@ fn t12_second_uninstall_rejected() {
 }
 
 #[test]
+fn t12_uninstall_without_account_auth_rejected() {
+    let s = setup_strict();
+    install_with_auth(&s, &s.account, &[]);
+    // No auth mocked for `uninstall`.
+    s.env.mock_auths(&[]);
+    assert_auth_err(s.client.try_uninstall(&s.rule(RULE), &s.account));
+    let key = s.key(&s.account, RULE);
+    let exists = s.env.as_contract(&s.policy, || s.env.storage().persistent().has(&key));
+    assert!(exists, "list must survive an unauthorized uninstall");
+}
+
+#[test]
 fn t12_uninstall_without_install_rejected() {
     let s = setup();
     assert_contract_err(s.client.try_uninstall(&s.rule(RULE), &s.account), E::NotInstalled);

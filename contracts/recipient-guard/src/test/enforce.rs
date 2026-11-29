@@ -8,7 +8,7 @@ use soroban_sdk::{
 
     vec, Address, BytesN, IntoVal, Vec,
 };
-use stellar_accounts::smart_account::Signer;
+use stellar_accounts::smart_account::ContextRuleType;
 
 use super::*;
 use crate::RecipientGuardError as E;
@@ -234,7 +234,7 @@ fn t08_single_signer_allowed() {
     let s = setup();
     let x = Address::generate(&s.env);
     s.install(RULE, &[plain(&x)]);
-    let signers = vec![&s.env, Signer::Delegated(s.agent.clone())];
+    let signers = vec![&s.env, s.agent.clone()];
     s.client.enforce(&s.transfer(&x, 10), &signers, &s.rule(RULE), &s.account);
 }
 
@@ -242,12 +242,12 @@ fn t08_single_signer_allowed() {
 fn t08_two_signers_allowed() {
     let s = setup();
     let x = Address::generate(&s.env);
-    let b = Address::generate(&s.env);
+    let b = s.ed25519(2);
     s.install(RULE, &[plain(&x)]);
     let mut rule = s.rule(RULE);
-    rule.signers.push_back(Signer::Delegated(b.clone()));
+    rule.signers.push_back(b.clone());
     rule.signer_ids.push_back(1);
-    let signers = vec![&s.env, Signer::Delegated(s.agent.clone()), Signer::Delegated(b)];
+    let signers = vec![&s.env, s.agent.clone(), b];
     s.client.enforce(&s.transfer(&x, 10), &signers, &rule, &s.account);
 }
 
@@ -256,12 +256,12 @@ fn t08_two_signers_allowed() {
 fn t08_other_rule_signer_allowed() {
     let s = setup();
     let x = Address::generate(&s.env);
-    let b = Address::generate(&s.env);
+    let b = s.ed25519(2);
     s.install(RULE, &[plain(&x)]);
     let mut rule = s.rule(RULE);
-    rule.signers.push_back(Signer::Delegated(b.clone()));
+    rule.signers.push_back(b.clone());
     rule.signer_ids.push_back(1);
-    let signers = vec![&s.env, Signer::Delegated(b)];
+    let signers = vec![&s.env, b];
     s.client.enforce(&s.transfer(&x, 10), &signers, &rule, &s.account);
 }
 
@@ -349,6 +349,25 @@ fn t16_other_from_rejected() {
     assert_contract_err(s.try_enforce(RULE, &ctx), E::NotAllowed);
 }
 
+// Check 8: `args[0]` must decode as a plain `Address`; a muxed `from` on the
+// account's own G address is not the account.
+#[test]
+fn t16_muxed_from_rejected() {
+    let s = setup();
+    let x = Address::generate(&s.env);
+    let a = account_address(&s.env);
+    s.install_for(&a, RULE, DELAY, &[plain(&x)]);
+    let env = &s.env;
+    let ctx = call_ctx(
+        env,
+        &s.token,
+        "transfer",
+        vec![env, muxed(&a, 1).into_val(env), x.into_val(env), 10i128.into_val(env)],
+    );
+    let res = s.client.try_enforce(&ctx, &s.signers(), &s.rule(RULE), &a);
+    assert_contract_err(res, E::NotAllowed);
+}
+
 // ---------- T17: not installed ----------
 
 #[test]
@@ -432,6 +451,17 @@ fn t19_create_contract_with_ctor_context_rejected() {
         constructor_args: Vec::new(&s.env),
     });
     assert_contract_err(s.try_enforce(RULE, &ctx), E::NotAllowed);
+}
+
+// Check 4: `enforce` does not rely on `install` having rejected other rule types.
+#[test]
+fn t19_enforce_on_default_rule_rejected() {
+    let s = setup();
+    let x = Address::generate(&s.env);
+    s.install(RULE, &[plain(&x)]);
+    let rule = s.rule_of_type(RULE, ContextRuleType::Default);
+    let res = s.client.try_enforce(&s.transfer(&x, 10), &s.signers(), &rule, &s.account);
+    assert_contract_err(res, E::NotAllowed);
 }
 
 // ---------- T20: shape of the args ----------
@@ -547,4 +577,54 @@ fn t21_function_checked_before_amount() {
         vec![env, s.account.into_val(env), x.into_val(env), 0i128.into_val(env), 2_000u32.into_val(env)],
     );
     assert_contract_err(s.try_enforce(RULE, &ctx), E::NotAllowed);
+}
+
+// Check 2 before check 3.
+#[test]
+fn t21_empty_signers_checked_before_not_installed() {
+    let s = setup();
+    let x = Address::generate(&s.env);
+    let res = s.client.try_enforce(&s.transfer(&x, 10), &Vec::new(&s.env), &s.rule(RULE), &s.account);
+    assert_contract_err(res, E::NoSigners);
+}
+
+// Check 3 before check 6.
+#[test]
+fn t21_not_installed_checked_before_function() {
+    let s = setup();
+    let x = Address::generate(&s.env);
+    let env = &s.env;
+    let ctx = call_ctx(
+        env,
+        &s.token,
+        "approve",
+        vec![env, s.account.into_val(env), x.into_val(env), 10i128.into_val(env), 2_000u32.into_val(env)],
+    );
+    assert_contract_err(s.try_enforce(RULE, &ctx), E::NotInstalled);
+}
+
+// Check 10 before check 12.
+#[test]
+fn t21_amount_checked_before_recipient() {
+    let s = setup();
+    let x = Address::generate(&s.env);
+    let unknown = Address::generate(&s.env);
+    s.install(RULE, &[plain(&x)]);
+    assert_contract_err(s.try_enforce(RULE, &s.transfer(&unknown, 0)), E::InvalidAmount);
+}
+
+// Check 10 before check 11: `to` is an `i128`, amount is 0.
+#[test]
+fn t21_amount_checked_before_to_decode() {
+    let s = setup();
+    let x = Address::generate(&s.env);
+    s.install(RULE, &[plain(&x)]);
+    let env = &s.env;
+    let ctx = call_ctx(
+        env,
+        &s.token,
+        "transfer",
+        vec![env, s.account.into_val(env), 7i128.into_val(env), 0i128.into_val(env)],
+    );
+    assert_contract_err(s.try_enforce(RULE, &ctx), E::InvalidAmount);
 }

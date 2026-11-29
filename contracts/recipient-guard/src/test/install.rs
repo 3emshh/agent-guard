@@ -50,6 +50,17 @@ fn t22_install_on_rule_targeting_policy_rejected() {
     assert_contract_err(res, E::InvalidRuleTarget);
 }
 
+// Install step 1 comes first. Only `CallContract` has a target, so step 2 cannot
+// fail together with step 1; this pins step 1 before steps 3 and 4.
+#[test]
+fn t22_rule_type_checked_before_target() {
+    let s = setup();
+    s.install(RULE, &[]);
+    let rule = s.rule_of_type(RULE, ContextRuleType::Default);
+    let res = s.client.try_install(&s.params(0, &[]), &rule, &s.account);
+    assert_contract_err(res, E::OnlyCallContractAllowed);
+}
+
 // ---------- T23: double install ----------
 
 #[test]
@@ -65,6 +76,15 @@ fn t23_second_install_rejected() {
     let s = setup();
     s.install(RULE, &[]);
     let res = s.client.try_install(&s.params(DELAY, &[]), &s.rule(RULE), &s.account);
+    assert_contract_err(res, E::AlreadyInstalled);
+}
+
+// Install step 3 before step 4.
+#[test]
+fn t23_already_installed_checked_before_delay() {
+    let s = setup();
+    s.install(RULE, &[]);
+    let res = s.client.try_install(&s.params(0, &[]), &s.rule(RULE), &s.account);
     assert_contract_err(res, E::AlreadyInstalled);
 }
 

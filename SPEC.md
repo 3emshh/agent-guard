@@ -1,6 +1,6 @@
 # SPEC: recipient-guard v0.1
 
-Status: concept, 2026-11-29. Nog geen code en geen tests.
+Status: concept, 2026-11-29. Skelet en laag-U-tests staan er; de logica is nog `unimplemented!()`, dus alle tests zijn rood. Laag-I-tests nog niet.
 Basis: `stellar-accounts = "=0.8.0"`, `soroban-sdk = "=28.0.0"` (zie NOTES.md, "Beslissingen").
 Verwijzingen als `st:327-352` en `@v0.8.0:...` volgen de notatie uit NOTES.md.
 
@@ -365,11 +365,11 @@ Elke regel krijgt minstens één test die moet **slagen** en één die moet **fa
 | T09 | Scheiding tussen accounts | `X` op lijst van `(A, R)`: transfer vanuit `A` | Zelfde rule-ID, account `B` zonder `X` → 3906 (of 3900 als `B` niet geïnstalleerd is) | U |
 | T10 | Scheiding tussen rules | `X` op `(A, R1)`: transfer via `R1` | `X` niet op `(A, R2)`: transfer via `R2` → 3906 | U |
 | T11 | Scheiding bij beheer | `A` beheert zijn eigen lijst | `add_recipient(B, R, X)` met alleen auth van `A` → authfout | U |
-| T12 | Uninstall | Na uninstall is de opslag weg | Daarna `enforce`, `get_recipients`, `add_recipient` → 3900; tweede uninstall → 3900 | U |
+| T12 | Uninstall | Na uninstall is de opslag weg | Daarna `enforce`, `get_recipients`, `add_recipient` → 3900; tweede uninstall → 3900; uninstall zonder auth van `A` → authfout, de lijst blijft bestaan | U |
 | T13 | Herinstallatie | Herinstall met startlijst `[Y]`: `Y` meteen actief | Oude actieve `X` en oude wachtende `Z` → 3906 na herinstall | U |
 | T14 | Geannuleerde ontvanger | `remove_recipient(X)` tijdens de wachttijd slaagt | `transfer` naar `X` na afloop van de oorspronkelijke wachttijd → 3906 | U |
 | T15 | Maximum ontvangers | 20 ontvangers (startlijst of via add) | 21e via `add_recipient` → 3911; startlijst van 21 → 3911 | U |
-| T16 | Andere `from` | `transfer(from = A, ...)` | `transfer(from = B, ...)` in een context voor `A` → 3904 | U |
+| T16 | Andere `from` | `transfer(from = A, ...)` | `transfer(from = B, ...)` in een context voor `A` → 3904; muxed `from = (A, 1)` → 3904 | U |
 
 ### 6.2 Enforce: overige regels
 
@@ -377,16 +377,16 @@ Elke regel krijgt minstens één test die moet **slagen** en één die moet **fa
 |---|---|---|---|---|
 | T17 | Niet geïnstalleerd | `enforce` na install | `enforce` zonder install → 3900 | U |
 | T18 | Auth van de account | `enforce` met auth van `A` | `enforce` zonder auth van `A` → authfout | U |
-| T19 | Contexttype | `Context::Contract` | `Context::CreateContractHostFn` / `CreateContractWithCtorHostFn` → 3904 | U |
+| T19 | Contexttype | `Context::Contract` | `Context::CreateContractHostFn` / `CreateContractWithCtorHostFn` → 3904; `enforce` met een `context_rule` van type `Default` (controle 4) → 3904 | U |
 | T20 | Vorm van de args | 3 args met juiste types | 2 args, 4 args → 3904; `to` is een `i128` → 3904; `amount` is een `Address` → 3904; `from` is geen `Address` → 3904 | U |
-| T21 | Volgorde van controles | — | Lege signers én onbekende ontvanger → 3903 (niet 3906); `approve` met bedrag 0 → 3904 (niet 3905) | U |
+| T21 | Volgorde van controles | — | Lege signers én onbekende ontvanger → 3903 (niet 3906); `approve` met bedrag 0 → 3904 (niet 3905); lege signers zonder install → 3903 (niet 3900); `approve` zonder install → 3900 (niet 3904); bedrag 0 naar onbekende ontvanger → 3905 (niet 3906); bedrag 0 met `to` als `i128` → 3905 (niet 3904) | U |
 
 ### 6.3 Install
 
 | ID | Regel | Moet slagen | Moet falen | Laag |
 |---|---|---|---|---|
-| T22 | Rule-type | Install op `CallContract(T)` | Install op `Default` en `CreateContract` → 3902; install op `CallContract(A)` (de account zelf) en op `CallContract(<recipient-guard>)` → 3914 | U |
-| T23 | Dubbele install | Eerste install | Tweede install op `(A, R)` → 3901 | U |
+| T22 | Rule-type | Install op `CallContract(T)` | Install op `Default` en `CreateContract` → 3902; install op `CallContract(A)` (de account zelf) en op `CallContract(<recipient-guard>)` → 3914; `Default`-rule op al geïnstalleerde `(A, R)` met `delay = 0` → 3902 (niet 3901 of 3910) | U |
+| T23 | Dubbele install | Eerste install | Tweede install op `(A, R)` → 3901; tweede install met `delay = 0` → 3901 (niet 3910) | U |
 | T24 | Wachttijd | `delay = 1` en `delay = 518_400` | `delay = 0` en `delay = 518_401` → 3910 | U |
 | T25 | Startlijst | Lege lijst; 20 unieke ontvangers; `(X, None)` en `(X, Some(5))` samen | Dubbele `(X, None)` → 3912; lege lijst: `transfer` naar elk adres → 3906 | U |
 | T26 | Startlijst meteen actief | `transfer` naar startontvanger op de install-ledger | — (falende kant gedekt door T02) | U |
@@ -410,7 +410,7 @@ Elke regel krijgt minstens één test die moet **slagen** en één die moet **fa
 |---|---|---|---|---|
 | T35 | Status over tijd | `get_recipient_status`: `NotListed` → `Pending(n)` → `Active` (op ledger `n`); `get_recipients` en `get_delay_ledgers` kloppen | Leesfuncties op niet-geïnstalleerde `(A, R)` → 3900 | U |
 | T36 | Events | install, uninstall, add en remove geven elk precies hun event, met de juiste topics en data (bij remove inclusief `previous_status`) | `enforce` geeft geen eigen event; een falende call geeft geen event | U |
-| T37 | TTL | Na een **geslaagde** `enforce` en na elke geslaagde beheercall is de TTL ≥ `TTL_THRESHOLD`. Een mislukte call wordt volledig teruggedraaid, dus daar wordt de TTL niet gecontroleerd. Entry verlopen (ledger voorbij de TTL zonder gebruik): de lijst leest met de oude inhoud, `transfer` naar `X` slaagt, `get_delay_ledgers` klopt | Entry verlopen: nooit `NotInstalled` en nooit een lege lijst; `transfer` naar `Y` (niet op lijst) → 3906 | U |
+| T37 | TTL | Na een **geslaagde** `enforce`, na elke geslaagde beheercall en na elke leesfunctie (`get_recipients`, `get_recipient_status`, `get_delay_ledgers`) is de TTL ≥ `TTL_THRESHOLD`. Een mislukte call wordt volledig teruggedraaid, dus daar wordt de TTL niet gecontroleerd. Entry verlopen (ledger voorbij de TTL zonder gebruik): de lijst leest met de oude inhoud, `transfer` naar `X` slaagt, `get_delay_ledgers` klopt | Entry verlopen: nooit `NotInstalled` en nooit een lege lijst; `transfer` naar `Y` (niet op lijst) → 3906 | U |
 | T38 | Uninstall laat anderen ongemoeid | Na uninstall van `(A, R1)` werken `(A, R2)` en `(B, R1)` gewoon | — (falende kant gedekt door T12) | U |
 
 **Over T37.** De SDK-28-testhost archiveert niet. Na de TTL leest een contract de oude waarde (probe van 2026-11-29, NOTES §11 B11). Dat lijkt op het netwerk na automatisch herstel. Het netwerkgeval zonder restore-lijst (`INVOKE_HOST_FUNCTION_ENTRY_ARCHIVED`, §4) is niet als unittest te dekken; dat hoort bij een testnet-test.

@@ -11,7 +11,7 @@ use soroban_sdk::{
     testutils::{Address as _, Ledger, MockAuth, MockAuthInvoke, MuxedAddress as _},
     vec,
     xdr::{ScErrorCode, ScErrorType},
-    Address, Env, Error, IntoVal, MuxedAddress, String, Symbol, Val, Vec,
+    Address, Bytes, Env, Error, IntoVal, MuxedAddress, String, Symbol, Val, Vec,
 };
 use stellar_accounts::smart_account::{ContextRule, ContextRuleType, Signer};
 
@@ -41,8 +41,10 @@ pub struct Setup {
     pub account: Address,
     /// The token of the `CallContract(token)` rule.
     pub token: Address,
-    /// The agent signer.
-    pub agent: Address,
+    /// ed25519 verifier contract of the `External` signers (plain address in layer U).
+    pub verifier: Address,
+    /// The agent signer: `External` ed25519, as SPEC §2 integrator requirement 3 demands.
+    pub agent: Signer,
 }
 
 /// Setup for tests where authorization is NOT the subject.
@@ -59,10 +61,12 @@ pub fn setup_strict() -> Setup {
     env.ledger().set_sequence_number(START);
     let policy = env.register(RecipientGuard, ());
     let client = RecipientGuardClient::new(&env, &policy);
+    let verifier = Address::generate(&env);
     Setup {
         account: Address::generate(&env),
         token: Address::generate(&env),
-        agent: Address::generate(&env),
+        agent: ed25519_signer(&env, &verifier, 1),
+        verifier,
         client,
         policy,
         env,
@@ -80,7 +84,7 @@ impl Setup {
             id,
             context_type,
             name: String::from_str(&self.env, "agent"),
-            signers: vec![&self.env, Signer::Delegated(self.agent.clone())],
+            signers: vec![&self.env, self.agent.clone()],
             signer_ids: vec![&self.env, 0],
             policies: vec![&self.env, self.policy.clone()],
             policy_ids: vec![&self.env, 0],
@@ -90,7 +94,12 @@ impl Setup {
 
     /// The authenticated signers as the account passes them: just the agent.
     pub fn signers(&self) -> Vec<Signer> {
-        vec![&self.env, Signer::Delegated(self.agent.clone())]
+        vec![&self.env, self.agent.clone()]
+    }
+
+    /// Another `External` ed25519 signer on the same verifier.
+    pub fn ed25519(&self, seed: u8) -> Signer {
+        ed25519_signer(&self.env, &self.verifier, seed)
     }
 
     pub fn params(&self, delay_ledgers: u32, recipients: &[Recipient]) -> RecipientGuardParams {
@@ -171,6 +180,12 @@ pub fn transfer_ctx(
         "transfer",
         vec![env, from.into_val(env), to.into_val(env), amount.into_val(env)],
     )
+}
+
+/// `External` ed25519 signer. Layer U never verifies a signature, so a fixed
+/// 32-byte public key is enough; layer I needs a real key pair.
+pub fn ed25519_signer(env: &Env, verifier: &Address, seed: u8) -> Signer {
+    Signer::External(verifier.clone(), Bytes::from_array(env, &[seed; 32]))
 }
 
 /// Plain (non-muxed) allowlist entry.

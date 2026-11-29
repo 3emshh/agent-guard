@@ -159,6 +159,29 @@ fn t37_ttl_extended_by_enforce_and_management() {
     assert_eq!(ttl(&s), TTL_EXTEND_TO);
 }
 
+// SPEC §3.6 and §4: every read extends the TTL, the getters included.
+#[test]
+fn t37_ttl_extended_by_getters() {
+    let s = setup();
+    let x = Address::generate(&s.env);
+    s.install(RULE, &[plain(&x)]);
+
+    s.set_ledger(START + 2 * DAY_IN_LEDGERS);
+    assert!(ttl(&s) < TTL_THRESHOLD);
+    s.client.get_recipients(&s.account, &RULE);
+    assert_eq!(ttl(&s), TTL_EXTEND_TO);
+
+    s.set_ledger(START + 4 * DAY_IN_LEDGERS);
+    assert!(ttl(&s) < TTL_THRESHOLD);
+    s.client.get_recipient_status(&s.account, &RULE, &plain(&x));
+    assert_eq!(ttl(&s), TTL_EXTEND_TO);
+
+    s.set_ledger(START + 6 * DAY_IN_LEDGERS);
+    assert!(ttl(&s) < TTL_THRESHOLD);
+    s.client.get_delay_ledgers(&s.account, &RULE);
+    assert_eq!(ttl(&s), TTL_EXTEND_TO);
+}
+
 #[test]
 fn t37_expired_entry_keeps_list() {
     let s = setup();
