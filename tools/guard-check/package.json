@@ -1,6 +1,7 @@
 {
   "name": "guard-check",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Read-only check of an OpenZeppelin v0.8.0 smart account's context rules for an AI agent with recipient-guard",
   "engines": {

@@ -4,7 +4,7 @@ Onderzoek van 2026-11-29, gedaan voordat we aan `recipient-guard` bouwen. Hier s
 
 ## Bronnen en notatie
 
-- Referentie-clone: `C:\Users\beldi\Desktop\Belvi\APPS\_referentie\stellar-contracts` (buiten deze repo).
+- Referentie-clone: een lokale clone van OpenZeppelin/stellar-contracts (buiten deze repo).
 - **`@v0.8.0:pad:regel`** betekent: bestand in de clone op tag `v0.8.0`, commit `ddc327eb92d63709436da3a8455f641c2d5476c5` (2026-10-20, "Release prep v0.8.0 (#950)"). De clone staat op deze tag uitgecheckt.
 - **`@main:pad`** betekent: `origin/main` op commit `555ecf2dcc498985301dee0a0c7cb03e0a5b8a6e` (2026-11-27, "Smart Accounts: add social recovery policy (#993)").
 - **`sdk29:pad:regel`** betekent: `~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/soroban-sdk-29.0.1/src/`, de SDK-broncode die onze build al gebruikt.
@@ -293,7 +293,7 @@ Extra controle van 2026-11-29: SPEC.md naast de Token Transfer Policy van Crossm
 
 ### Bron en notatie
 
-- Referentie-clone: `C:\Users\beldi\Desktop\Belvi\APPS\_referentie\stellar-smart-account` (buiten deze repo), gecloned op 2026-11-29.
+- Referentie-clone: een lokale clone van Crossmint/stellar-smart-account (buiten deze repo), gecloned op 2026-11-29.
 - Commit `de19a4543b3fe58952f634217a226ffd590709dd` (2026-11-17, "ci(release): limit GITHUB_TOKEN to contents: write (#140)"), branch `main`.
 - **`cm:pad:regel`** = `contracts/smart-account/src/pad` in die clone. **`cmi:pad:regel`** = `contracts/smart-account-interfaces/src/pad`.
 - **`cmt:regel`** = `cm:tests/token_transfer_policy_test.rs:regel`.
@@ -335,7 +335,7 @@ Bron: `cm:auth/policy/token_transfer.rs`.
 
 ### Bevindingen
 
-Per bevinding: bron, en wat het voor ons betekent. **S** = voorstel voor SPEC.md, **T** = voorstel voor extra of aangepaste test, **P** = punt voor de pitch, **–** = geen actie.
+Per bevinding: bron, en wat het voor ons betekent. **S** = voorstel voor SPEC.md, **T** = voorstel voor extra of aangepaste test, **P** = punt waarin recipient-guard anders werkt, **–** = geen actie.
 
 #### B1. Muxed ontvanger: zij weigeren elke muxed betaling [P]
 
@@ -345,13 +345,13 @@ Per bevinding: bron, en wat het voor ons betekent. **S** = voorstel voor SPEC.md
 - Gevolg bij Crossmint: veilig (fail-closed), maar een agent kan nooit naar een beursadres met een sub-nummer betalen. Ze maken ook geen onderscheid per sub-nummer.
 - Hun tests gebruiken nooit een muxed adres (grep `muxed` in de clone: alleen een script dat een classic transactie bouwt, `scripts/upgrade-wallet/src/main.rs:43`).
 - Voor ons: bevestigt §3.3. Geen SPEC-wijziging.
-- **Kanttekening voor de pitch:** of een muxed `to` echt als `MuxedAddressObject` in `__check_auth` aankomt, is nog niet geverifieerd (NOTES open vraag 4). Pas claimen na de testnet-test uit SPEC §7.1.
+- Kanttekening: hoe een muxed `to` in `__check_auth` aankomt, was hier nog niet geverifieerd (NOTES open vraag 4). Inmiddels op testnet getest, zie §12.10 punt 4.
 
 #### B2. `from` wordt bij hen niet gecontroleerd [P, klein]
 
 - `args[0]` wordt nergens gelezen (`cm:auth/policy/token_transfer.rs:35-79`). Hun testhelper zet `from` op een willekeurig adres en de tests slagen (`cmt:30-36`).
 - Het praktische risico is klein. Een SAC vraagt alleen `from.require_auth()`. Een transfer met een andere `from` komt dus normaal niet in de auth-boom van het account. De policy hangt ook vast aan één token.
-- Wij hebben controle 8 als extra laag (SPEC §3.4). In de pitch hooguit als "defense in depth" noemen, niet als lek bij Crossmint.
+- Wij hebben controle 8 als extra laag (SPEC §3.4).
 
 #### B3. Geen allowlist betekent bij hen "alles mag" [P]
 
@@ -370,7 +370,7 @@ Per bevinding: bron, en wat het voor ons betekent. **S** = voorstel voor SPEC.md
 - Halborn §7.2 (Low): een wijziging van `allowed_recipients` zette de uitgaventeller terug op 0, omdat de hele policy werd vervangen.
 - Opgelost door policies te vergelijken op `policy_id` in plaats van op de volledige struct (`cm:account.rs:451-519`). Getest in `cmt:871`.
 - Bij ons zijn allowlist en plafond **aparte policies** op dezelfde rule (recipient-guard + OZ `spending_limit`). `add_recipient` raakt de opslag van `spending_limit` niet. Die koppeling kan dus niet ontstaan.
-- Om dat in de pitch te mogen zeggen, hoort er een integratietest bij. Zie E4.
+- Getest als integratietest T41 (voorstel E4).
 
 #### B6. OF- tegenover EN-semantiek bij meerdere policies [P]
 
@@ -438,15 +438,15 @@ Gevolg voor recipient-guard:
 - Kosten: de eerste betaling na archivering betaalt extra restore-rent.
 - De SDK-28-testhost archiveert niet. Na de TTL leest een contract gewoon de oude waarde (B11). "Faalt dicht" is dus alleen op het netwerk te zien, bij een transactie zonder restore-lijst. Dat hoort bij een testnet-test, niet bij een unittest.
 
-### Pitch-punten
+### Verschillen
 
-Drie verschillen met Crossmint die we hard kunnen maken:
+Drie verschillen met Crossmint:
 
-1. **Wachttijd voor nieuwe ontvangers.** Bij Crossmint is een toegevoegde ontvanger meteen actief (`cm:account.rs:182-212`). Bij recipient-guard pas na `delay_ledgers`, met een `RecipientAdded`-event en een annuleervenster (SPEC §2, T02, T14). Eerlijk erbij zeggen: de wachttijd geldt alleen voor `add_recipient`, niet voor uninstall plus install (SPEC §2).
+1. **Wachttijd voor nieuwe ontvangers.** Bij Crossmint is een toegevoegde ontvanger meteen actief (`cm:account.rs:182-212`). Bij recipient-guard pas na `delay_ledgers`, met een `RecipientAdded`-event en een annuleervenster (SPEC §2, T02, T14). Let op: de wachttijd geldt alleen voor `add_recipient`, niet voor uninstall plus install (SPEC §2).
 2. **Geen "alles mag"-toestand.** Bij Crossmint betekent `allowed_recipients: None` dat elke ontvanger mag (`cmi:auth/types.rs:23`). Bij recipient-guard is er altijd een lijst; een lege lijst weigert alles (SPEC §3.4 `install` stap 8, T25).
-3. **Allowlist en plafond zijn aparte policies.** Bij Crossmint zitten ze in één struct; een lijstwijziging zette de uitgaventeller terug op 0 (Halborn §7.2, opgelost). Bij ons staan recipient-guard en `spending_limit` als aparte policies op één rule, en OZ eist dat ze allebei slagen. Hard te maken zodra T41 groen is.
+3. **Allowlist en plafond zijn aparte policies.** Bij Crossmint zitten ze in één struct; een lijstwijziging zette de uitgaventeller terug op 0 (Halborn §7.2, opgelost). Bij ons staan recipient-guard en `spending_limit` als aparte policies op één rule, en OZ eist dat ze allebei slagen (T41).
 
-**Muxed adressen:** niet claimen tot de testnet-test uit SPEC §7.1 groen is. Op papier weigert Crossmint elke muxed ontvanger (B1), maar we hebben nog niet geverifieerd hoe een muxed `to` in `__check_auth` aankomt.
+**Muxed adressen:** op papier weigert Crossmint elke muxed ontvanger (B1). Bij recipient-guard op testnet getest, zie §12.10 punt 4.
 
 ### Status van de voorstellen
 
@@ -481,8 +481,8 @@ Kennisronde van 2026-11-29, vóór de logica. Doel: leren van bevindingen bij an
 
 ### Bronnen en notatie
 
-- **OZ-audits:** `_referentie/stellar-contracts/audits/*.pdf` (tag v0.8.0), omgezet met `pdftotext -layout`. Verwijzing als "OZ v0.7.0 H-01, p.11" (ID uit het rapport, PDF-pagina).
-- **Halborn:** `_referentie/stellar-smart-account/security/reviews/` (NOTES §11): "Halborn-2026 §7.x" (engagement maart-april 2026) en "Halborn-2025 §8.x" (augustus 2025).
+- **OZ-audits:** `audits/*.pdf` in de stellar-contracts-clone (tag v0.8.0), omgezet met `pdftotext -layout`. Verwijzing als "OZ v0.7.0 H-01, p.11" (ID uit het rapport, PDF-pagina).
+- **Halborn:** `security/reviews/` in de stellar-smart-account-clone (NOTES §11): "Halborn-2026 §7.x" (engagement maart-april 2026) en "Halborn-2025 §8.x" (augustus 2025).
 - `st:` en `mod:` zoals in §4, maar nu ook voor regels buiten §4. `sa-test:` = `packages/accounts/src/smart_account/test/` in de OZ-clone.
 - v0.5.0, de v0.5.0-re-audit en v0.6.0 zijn door een subagent volledig gelezen; de titels zijn daarna nagekeken in de tekst. v0.7.0 en v0.8.0 zijn zelf gelezen.
 - Op de OZ-site is gezocht naar rapporten die niet in de clone staan: **niet gevonden**. Het nieuwste rapport is v0.8.0.
@@ -569,7 +569,6 @@ Niet relevant (token, NFT, RWA, vault, governance, math), alleen ID's: v0.5.0 C-
 - "a project is required to provide a co-payment of 5% of Initial Audit costs to SDF"
 - Terugbetaling "if a project successfully addresses all identified critical, high, and medium vulnerabilities within 20 business days".
 - Zelfde voorwaarden op https://stellar.org/grants-and-funding/soroban-audit-bank ("Projects funded through the Stellar Community Fund involving financial protocols").
-- Voor ons: recipient-guard is (nog) niet door SCF gefinancierd, dus de Audit Bank is nu niet toegankelijk.
 
 ### 12.3 Halborn (Crossmint): alleen policies en allowlists
 
@@ -606,7 +605,6 @@ Niet relevant (token, NFT, RWA, vault, governance, math), alleen ID's: v0.5.0 C-
 
 | Item | Stand |
 |---|---|
-| Gefinancierd door SCF | Nee (12.2 punt 4) |
 | Repo georganiseerd en begrijpelijk | Deels (AGENTS.md, SPEC.md) |
 | Integratietests aanwezig en gedraaid | Ja (2026-11-30): 30 tests in laag I, `contracts/recipient-guard/src/test/integration/` (SPEC §6, §7.2) |
 | Threat model, getoetst aan het dataflow-diagram | Ja (2026-11-30): [THREAT-MODEL.md](THREAT-MODEL.md), STRIDE per flow van het diagram (intern, geen audit) |

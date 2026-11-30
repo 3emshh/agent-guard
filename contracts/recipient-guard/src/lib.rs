@@ -1,5 +1,5 @@
 #![no_std]
-//! recipient-guard: an OpenZeppelin smart-account policy that lets an agent
+//! recipient-guard: a policy for OpenZeppelin smart accounts that lets an agent
 //! only `transfer` the rule's token to allowlisted recipients, with a delay
 //! before newly added recipients become active. See SPEC.md.
 
