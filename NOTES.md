@@ -189,14 +189,14 @@ Bron: `@v0.8.0:packages/accounts/src/smart_account/storage.rs` (st) en `.../smar
 
 | Component | Versie | Bron |
 |---|---|---|
-| Onze workspace | `soroban-sdk = "29"`, lock: **29.0.1** | `Cargo.toml:8`, `Cargo.lock:1670-1671` |
+| Onze workspace | `soroban-sdk = "=28.0.0"`, lock: **28.0.0** (sinds 2026-11-29, zie "Beslissingen"; eerder `"29"`, lock 29.0.1) | `Cargo.toml:8`, `Cargo.lock:1688-1689` |
 | stellar-accounts v0.8.0 | `soroban-sdk = "28.0.0"` (= `^28.0.0`) | `@v0.8.0:Cargo.toml:60`; crates.io deps van 0.8.0: `soroban-sdk ^28.0.0` |
 | stellar-accounts main | nog steeds `soroban-sdk = "28.0.0"` | `git show origin/main:Cargo.toml` r.60 |
 | stellar-accounts v0.7.3 | `soroban-sdk 26.1.0` | `git show v0.7.3:Cargo.toml` r.55 |
 | Nieuwste soroban-sdk | 30.0.0 (2026-11-24) | crates.io API |
 | Testnet | protocol **30** (RPC 30.0.1, core 30.0.0) | `getNetwork` / `getVersionInfo` op soroban-testnet.stellar.org, 2026-11-29 |
 
-- **Past 0.8.0 bij onze 29.0.1? Nee, niet zonder iets aan te passen.**
+- **Paste 0.8.0 bij onze toenmalige 29.0.1? Nee, niet zonder iets aan te passen.** Daarom is de workspace naar `=28.0.0` gegaan ("Beslissingen").
   - `^28.0.0` sluit 29.x uit (semver).
   - OZ#972 (gesloten 2026-11-26) zegt: "SDK 29's env pins `soroban-wasmi =0.31.1-soroban.29.0.0`, so one lockfile cannot hold SDK 28 and 29, and resolution fails". Dat ging over hun eigen workspace. Dezelfde pin geldt als wij 29 en 28 combineren. Zelf niet getest.
 - Upgradeplannen bij OZ:
@@ -608,9 +608,9 @@ Niet relevant (token, NFT, RWA, vault, governance, math), alleen ID's: v0.5.0 C-
 |---|---|
 | Gefinancierd door SCF | Nee (12.2 punt 4) |
 | Repo georganiseerd en begrijpelijk | Deels (AGENTS.md, SPEC.md) |
-| Integratietests aanwezig en gedraaid | **Nog niet** (laag I, SPEC §7.2) |
-| Threat model, getoetst aan het dataflow-diagram | Deels: SPEC §2, maar niet in STRIDE-vorm en zonder DFD |
-| Dataflow-diagram met trust boundaries | **Ontbreekt** |
+| Integratietests aanwezig en gedraaid | Ja (2026-11-30): 30 tests in laag I, `contracts/recipient-guard/src/test/integration/` (SPEC §6, §7.2) |
+| Threat model, getoetst aan het dataflow-diagram | Ja (2026-11-30): [THREAT-MODEL.md](THREAT-MODEL.md), STRIDE per flow van het diagram (intern, geen audit) |
+| Dataflow-diagram met trust boundaries | Ja (2026-11-30): Mermaid-diagram in [THREAT-MODEL.md](THREAT-MODEL.md) |
 | Optioneel: rapport van een scantool + herstelplan | Nog niet |
 
 → **N-10**.

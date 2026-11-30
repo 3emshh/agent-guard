@@ -15,7 +15,7 @@ Het volledige gedrag, de foutcodes en de testlijst staan in [SPEC.md](SPEC.md).
 
 **In ontwikkeling. Niet geaudit. Niet gebruiken op mainnet of met echte fondsen, alleen op testnet.**
 
-De logica is geschreven en alle unittests (laag U) slagen. De integratietests met een echte smart account (laag I) zijn er nog niet.
+De logica is geschreven en `cargo test` slaagt: 157 tests, waarvan 127 unittests (laag U) en 30 integratietests met een echte OpenZeppelin smart account (laag I, `contracts/recipient-guard/src/test/integration/`). Daarnaast is het contract op testnet getest met een echte smart account (NOTES.md §12.10-§12.12).
 
 ## Harde eisen aan de integrator
 

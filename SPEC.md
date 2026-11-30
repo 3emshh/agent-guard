@@ -22,7 +22,7 @@ Eén gedeployed policy-contract kan door veel smart accounts en rules tegelijk g
 
 - Pauzeknop (v0.2).
 - Plafond per ontvanger of per periode (v0.3). Voor een bedraglimiet nu: combineer met OZ `spending_limit` op dezelfde rule.
-- Een controle-tool die de rules van een account nakijkt op de integrator-eisen uit §2 (idee voor v0.4, NOTES "Ideeën").
+- Controle van de rules van een account op de integrator-eisen uit §2. Het contract kan dat niet zelf. Daarvoor is er een aparte tool, buiten het contract: [tools/guard-check/](tools/guard-check/README.md), een Node-CLI die alleen leest (NOTES §12.12).
 - Andere tokenfuncties dan `transfer`: `approve`, `transfer_from`, `burn` en alle andere worden geweigerd.
 - Andere contracten dan het token van de rule.
 - Rules van het type `Default`, `CreateContract` of `CreateContractExternalRef`.
