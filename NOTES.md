@@ -656,7 +656,7 @@ Bronnen (alleen gelezen):
 
 - OZ-auditrapporten na v0.8.0 (op de OZ-site en in de clone).
 - Een auditrapport waarin `policies/mod.rs` in v0.8.0 is herzien.
-- Scout-uitvoer op onze code: niet gedraaid.
+- Scout-uitvoer op onze code: Scout kon niet draaien (§12.9).
 - Of de fixes uit v0.5.0/v0.6.0 (#384, #408, #409, #452, #540) allemaal in 0.8.0 zitten: niet per PR nagekeken. De code van 0.8.0 is wel de basis van alle bovenstaande verwijzingen.
 - Een bron die N-12 (fee-abstractie met `approve`) bevestigt: eigen afleiding.
 
@@ -739,13 +739,33 @@ Gevonden bij het groen krijgen van laag U. Geen van beide raakt de contractlogic
 - Muxed contract-adressen (CAP-84) blijven een testnet-vraag (SPEC §7.1).
 - Een via `set_auths` geweigerde `try_`-call geeft `Error(Context, InvalidAction)` (helper `auth_failed()`), zoals punt 1 voorspelt.
 
+### 12.9 Scout en cargo-mutants (2026-11-30)
+
+**Scout: kon niet draaien.**
+- Scout 0.3.17, geprobeerd in WSL Ubuntu 24.04 (door de eigenaar, niet in deze sessie).
+- Het bouwen van `dylint_driver 4.1.2` faalt: "Error: `revparse_ext` failed for `master`" / "revspec 'master' not found" / "failed to run custom build command for `dylint_driver v4.1.2`".
+- Oorzaak: `dylint_driver 4.1.2` zoekt de branch `master` van rust-clippy, die hernoemd is naar `main`. Staat niet in het issue. Bron: https://github.com/upshift-protocol/stellar-upshift-vault-contracts/pull/16 ("CI hardening, mainnet WASM monitor, and code-owners team", gemerged 2026-11-06), commit `8dbb19b`: "Scout's dylint (4.1.2) clones rust-lang/rust-clippy and checks out 'master', which clippy renamed to 'main'" en "(fixed upstream in dylint 6.3.0, not yet picked up by Scout)". Die PR omzeilt het met een git-hook die in verse clones `master` naar `main` laat wijzen, en haalt de hook weg "once Scout ships dylint >= 6.3.0".
+- Upstream: https://github.com/CoinFabrik/scout-audit/issues/350 ("coinfabrik/scout:0.3.17 fails to build dylint_driver 4.1.2"), geopend 2026-11-18, open, geen reacties, geen fix of workaround (gezien 2026-11-30).
+- Wel gedaan: de Scout-fouttypes zijn handmatig nagelopen in §12.4.
+- Opnieuw proberen zodra Scout een versie uitbrengt met dylint >= 6.3.0. Daarna de verwachte meldingen uit SPEC §7.7 (`dynamic-storage`, `soroban-version`, mogelijk `dos-unbounded-operation`) verantwoorden.
+
+**cargo-mutants: geen overlevende mutanten.**
+- cargo-mutants 27.1.0 werkt op Windows met deze workspace en de `testutils`-feature van soroban-sdk. `cargo mutants` draait in een kopie van de tree; de uitvoer staat in `mutants.out/` (gitignored).
+- Run 1, alleen `contract.rs` (`-p recipient-guard -f contracts/recipient-guard/src/contract.rs`): 42 mutanten, 35 caught, 0 missed, 0 timeout, 7 unviable. Duur 5 min.
+- Run 2, het hele pakket (`-p recipient-guard`): 46 mutanten (de 42 van run 1 plus 4 in `types.rs`), 39 caught, 0 missed, 0 timeout, 7 unviable.
+  - In de run zelf stond één mutant extra als unviable: `contract.rs:106:25` (`!=` → `==` op `fn_name`). Oorzaak: `LNK1104`, de Windows-linker kon het testbestand niet openen (bestandslock). Geen compileerfout van de mutatie. Opnieuw gedraaid met `-F 'replace != with == in <impl Policy for RecipientGuard>::enforce'`: 4 van 4 caught. In run 1 was hij ook caught.
+- De 4 mutanten in `types.rs` (`*` → `+` en `*` → `/`): bij `TTL_EXTEND_TO` (regel 8) falen veel tests, waarschijnlijk omdat `extend_ttl` dan een drempel boven de doelwaarde krijgt (niet nagekeken); bij `TTL_THRESHOLD` (regel 9) falen precies de twee T37-tests `t37_ttl_extended_by_enforce_and_management` en `t37_ttl_extended_by_getters`.
+- Niet gemuteerd: `errors.rs` en `events.rs` (alleen types en derives, geen code die cargo-mutants muteert) en de testmodules.
+- De 7 unviable: `key`, `load`, `read`, `arg`, `status`, `get_recipients` en `get_recipient_status` met hun body vervangen door `Default::default()`. Dat compileert niet: de Soroban-types die ze teruggeven, hebben geen `Default`. Geen gat. Wel zijn deze functies daardoor niet als geheel weggemuteerd; de mutanten binnen `status` zijn wel gevangen.
+- Valkuil op Windows: een linkerfout of bestandslock geeft `unviable`, niet `missed`. Bij een onverwachte unviable de log in `mutants.out/log/` lezen en die mutant opnieuw draaien.
+
 ---
 
 ## Ideeën
 
 ### Reviewfase: cargo-mutants
 
-`cargo-mutants` draaien op `contract.rs` om te controleren of de tests echt falen als een controle wegvalt, omgedraaid wordt of van plaats wisselt. Aanleiding: de volgordetests van 2026-11-30 (T21, T22, T24, T25, T30, T33) zijn alleen geslaagd tegen correcte code; dat ze een omgedraaide volgorde vangen, volgt uit de verwachte foutcodes maar is niet gedraaid. Elke overlevende mutant wijst op een ontbrekende of te zwakke test. Nog niet geprobeerd: of cargo-mutants werkt met de `testutils`-feature van soroban-sdk en de workspace-opzet.
+`cargo-mutants` draaien op `contract.rs` om te controleren of de tests echt falen als een controle wegvalt, omgedraaid wordt of van plaats wisselt. Aanleiding: de volgordetests van 2026-11-30 (T21, T22, T24, T25, T30, T33) zijn alleen geslaagd tegen correcte code; dat ze een omgedraaide volgorde vangen, volgt uit de verwachte foutcodes maar is niet gedraaid. Elke overlevende mutant wijst op een ontbrekende of te zwakke test. **Gedaan 2026-11-30:** geen overlevende mutanten, zie §12.9.
 
 ### v0.4: controle-tool voor de rules van een account
 
