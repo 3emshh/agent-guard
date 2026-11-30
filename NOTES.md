@@ -904,6 +904,24 @@ Alleen testnet. Facilitator: de echte code van `@x402/stellar` 2.31.0, in hetzel
 - `spending_limit` zelf is niet gedeployd; #3764 is alleen via hetzelfde mechanisme gereproduceerd.
 - De rent-piek die recipient-guard zelf veroorzaakt als zijn entry onder `TTL_THRESHOLD` zakt, is niet gemeten.
 
+### 12.12 guard-check op testnet (2026-11-30)
+
+Controle-tool uit "Ideeën" (v0.4), gebouwd in [tools/guard-check/](tools/guard-check/README.md). Alleen lezen: simulatie vanaf de null-account en `getContractData`, geen sleutels. 20 unittests op vaste voorbeeld-rules.
+
+**Hoe de rules te lezen zijn (stellar-accounts 0.8.0)**
+- `get_context_rules_count` telt de bestaande rules, verlopen rules inbegrepen (`Count`: +1 bij `add_context_rule`, −1 bij `remove_context_rule`, `storage.rs:878, 1059-1061`).
+- `NextId` stijgt alleen (`storage.rs:813, 874`). Er is geen view-functie voor; de tool leest het uit de instance storage. Daarna `get_context_rule` voor elke ID onder `NextId`, met 3000 `ContextRuleNotFound` overgeslagen, en een controle dat het aantal gelijk is aan `get_context_rules_count`.
+- Dat beantwoordt de open vraag uit "Ideeën": de 0.8.0-view-functies zijn genoeg, zonder indexer.
+
+**Run tegen de account uit §12.10** (`--agent agent --agent agent2 --owner owner`):
+- Gezonde stand: 0 CRITICAL, 0 HIGH, 2 MEDIUM (`SHORT_DELAY` op rule 1 en 2, delay 30 < 17280), en INFO `NOT_X402_COMPATIBLE` op rule 1 (simple_threshold) plus de ontvangerslijsten. Exitcode 0.
+- Bewust foute rule 3 `CallContract(recipient-guard)` met de agentsleutel ([`22e69756…`](https://stellar.expert/explorer/testnet/tx/22e69756b5faaaccf38025d457945b6220be929bd29d0e77a67af66fec955735)): CRITICAL `AGENT_IN_GUARD_RULE` en HIGH `OWNER_RULE_HAS_FOREIGN_SIGNER` op rule 3, INFO `LOW_TTL` (`ContextRuleData(3)` 120959 ledgers over). Exitcode 1.
+- Na `remove_context_rule(3)` ([`9d262a6a…`](https://stellar.expert/explorer/testnet/tx/9d262a6a5c22cedcd16845ce76f2f4f3d664a6a3949a646fc1a29f555025cab4)): `rules: 3 (NextId 4)`, weer de gezonde stand en exitcode 0. Het gat in de ID's wordt goed afgehandeld.
+
+**Open**
+- Policy-herkenning gaat op functienaam. `get_threshold` is gezien in de gedeployde simple_threshold. Voor weighted_threshold en spending_limit zijn alleen de bibliotheekfuncties nagekeken, niet de OZ-voorbeeldcontracten.
+- Niet te controleren zonder events of indexer: een wees-entry (`PolicyRemoved` zonder `RecipientGuardUninstalled`, N-16).
+
 ---
 
 ## Ideeën
@@ -930,6 +948,7 @@ Gevolg van N-01 (§12.2, punt 1; SPEC §2 "Harde eisen aan de integrator"). reci
   - een `PolicyRemoved` zonder `RecipientGuardUninstalled` (wees-entry, SPEC §5 "Monitoring").
 - **Open:** of de view-functies uit OZ v0.7.0 L-05 (ID's van signers en policies per rule) in 0.8.0 genoeg zijn om dit zonder indexer te doen. Niet uitgezocht.
 - Valt buiten v0.1 (SPEC §1).
+- **Gedaan 2026-11-30** als CLI: [tools/guard-check/](tools/guard-check/README.md), zie §12.12. De view-functies zijn genoeg. De MCP-server is nog niet gebouwd (de tool heeft `--json`).
 
 ---
 

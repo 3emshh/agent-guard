@@ -121,6 +121,13 @@ node sa.mjs pay <Z> 10000000              # simulation: Error(Contract, #3907)
 node sa.mjs pay <Z> 10000000 --send       # after active_from: success
 ```
 
+Demo for [guard-check](../../tools/guard-check/README.md) (NOTES §12.12). `add-demo-bad-rule` deliberately breaks SPEC §2 req. 1: it puts the agent key in a `CallContract(recipient-guard)` rule, so the agent can add recipients. Remove the rule right after the check:
+
+```
+node sa.mjs add-demo-bad-rule --send      # new rule (id printed); guard-check now reports CRITICAL
+node sa.mjs remove-rule <id> --send       # remove_context_rule, signed by the owner
+```
+
 Read-only checks:
 
 ```
@@ -185,6 +192,6 @@ The stock client (`@x402/stellar/exact/client`) cannot sign for an OpenZeppelin 
 5. Simulate again in `enforce` mode. This runs the real `__check_auth` and every policy on the rule. If it fails, the script prints the contract error from the diagnostic events, because the host error is always `Error(Auth, InvalidAction)`.
 6. Only with `--send`: submit, wait, and print the explorer link. `pay` also checks the balances before and after.
 
-Limit: the script handles one auth entry with one context only (no sub-invocations). That is enough for `transfer`, `add_context_rule`, `add_policy` and `add_recipient`.
+Limit: the script handles one auth entry with one context only (no sub-invocations). That is enough for `transfer`, `add_context_rule`, `remove_context_rule`, `add_policy` and `add_recipient`.
 
 The script does not depend on the account's WASM hash. It always uses the v0.8.0 digest.

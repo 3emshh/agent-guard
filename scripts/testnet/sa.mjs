@@ -7,6 +7,8 @@
 //   node sa.mjs pay <to> <stroops>
 //   node sa.mjs add-x402-rule <delay_ledgers> <recipient>...
 //   node sa.mjs x402 <rule> <to> <stroops>   (x402 exact: verify; with --send also settle)
+//   node sa.mjs add-demo-bad-rule            (DEMO ONLY: agent key in CallContract(recipient-guard), for guard-check)
+//   node sa.mjs remove-rule <id>
 //
 // <recipient> is `ADDRESS` (id None) or `ADDRESS:ID` (id Some(ID)).
 // Without --send, every command only simulates (nothing reaches the network).
@@ -248,6 +250,19 @@ switch (cmd) {
     ]);
     break;
   }
+  case "add-demo-bad-rule":
+    // Deliberately violates SPEC §2 req. 1 so tools/guard-check can show CRITICAL. Remove it right after with remove-rule.
+    await invokeAsAccount("owner", ADMIN_RULE, D.account, "add_context_rule", [
+      vec(sym("CallContract"), addr(D.guard)),
+      xdr.ScVal.scvString("demo-bad"),
+      xdr.ScVal.scvVoid(),
+      vec(signer(pubkey("agent"))),
+      map([]),
+    ]);
+    break;
+  case "remove-rule":
+    await invokeAsAccount("owner", ADMIN_RULE, D.account, "remove_context_rule", [u32(Number(rest[0]))]);
+    break;
   case "x402": {
     const [rule, to, stroops] = rest;
     const signerName = { [D.agentRule]: "agent", [D.x402Rule]: "agent2" }[Number(rule)];
@@ -256,6 +271,6 @@ switch (cmd) {
     break;
   }
   default:
-    console.log("usage: node sa.mjs add-agent-rule | add-guard <delay> <recipient>... | add-recipient <recipient> | pay <to> <stroops> | add-x402-rule <delay> <recipient>... | x402 <rule> <to> <stroops> [--send]");
+    console.log("usage: node sa.mjs add-agent-rule | add-guard <delay> <recipient>... | add-recipient <recipient> | pay <to> <stroops> | add-x402-rule <delay> <recipient>... | x402 <rule> <to> <stroops> | add-demo-bad-rule | remove-rule <id> [--send]");
     process.exit(2);
 }
