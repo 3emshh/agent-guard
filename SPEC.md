@@ -193,7 +193,7 @@ Een ontvanger is **actief** als `e.ledger().sequence() >= active_from`. Op ledge
 | 11 | `args[1]` decodeert als `MuxedAddress` | `NotAllowed` (3904) |
 | 12 | `Recipient { address, id }` staat op de lijst | `RecipientNotAllowed` (3906) |
 | 13 | ontvanger is actief (`sequence >= active_from`) | `RecipientPending` (3907) |
-| 14 | TTL verlengen (§4) | — |
+| 14 | TTL verlengen: de entry, en de contract-instance plus WASM-code van recipient-guard (§4) | — |
 
 - Controle 8: normaal vraagt een token alleen `from.require_auth()`, dus `from` is altijd de account. De check is een extra laag tegen een token dat de auth van iemand anders vraagt.
 - Controle 4: `install` weigert al andere rule-types. De check blijft, zodat `enforce` niet op `install` hoeft te vertrouwen.
@@ -285,6 +285,8 @@ pub struct RecipientGuardData {
   - Met max 20 ontvangers blijft de entry klein (orde 1-2 KB), ver onder de limiet van 65.536 bytes.
 - `Map` voorkomt dubbele ontvangers vanzelf.
 - **TTL:** bij elke read en write: `extend_ttl(key, TTL_THRESHOLD, TTL_EXTEND_TO)`. Een actieve agent houdt de entry dus levend.
+- **TTL van het contract zelf:** bij elke geslaagde call die de entry verlengt (enforce, install, add_recipient, remove_recipient en de leesfuncties) ook `e.storage().instance().extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO)`. Dat verlengt de contract-instance en de WASM-code van recipient-guard, elk alleen als die `TTL_THRESHOLD` ledgers of minder over heeft (`soroban-sdk-28.0.0/src/storage.rs:609-624`). Zonder dit archiveert het gedeelde contract na de start-TTL, ook als het dagelijks gebruikt wordt; elke account hangt dan van automatisch herstel af (AUDIT-FINDINGS-MAP rij 15, 51). Geen event. `uninstall` verlengt niet.
+  - Wie betaalt: de eerste verlenging (van de start-TTL naar `TTL_EXTEND_TO`) betaalt normaal de eerste `install`, dus de eigenaar. Daarna betaalt de aanvulling de eerste geslaagde call nadat instance of code tot `TTL_THRESHOLD` is gezakt, van welke account ook. Meestal is dat een agentbetaling, onder x402 dus de facilitator. Na een stille periode kan dat tot ~29 dagen rent voor instance en WASM-code in één betaling zijn. Gaat de fee daardoor over het plafond van de facilitator, dan faalt de betaling veilig (`fee_exceeds_maximum`) en gaat er geen geld weg (NOTES §12.11).
 - **Gearchiveerde entry:** wordt de entry 30 dagen niet gebruikt, dan wordt hij gearchiveerd. Sinds protocol 23 (CAP-0066) geldt dan (NOTES §11, "T37"):
   - Een gesimuleerde transactie zet de entry in haar restore-lijst. Het netwerk herstelt de entry automatisch, met de oude inhoud, vóórdat `enforce` draait. Daarna werkt `enforce` gewoon op de oude, volledige lijst.
   - Een transactie zonder restore-lijst faalt met `INVOKE_HOST_FUNCTION_ENTRY_ARCHIVED`. `enforce` draait dan niet en de betaling gaat niet door.
@@ -413,6 +415,7 @@ Elke regel krijgt minstens één test die moet **slagen** en één die moet **fa
 | T35 | Status over tijd | `get_recipient_status`: `NotListed` → `Pending(n)` → `Active` (op ledger `n`); `get_recipients` en `get_delay_ledgers` kloppen | Leesfuncties op niet-geïnstalleerde `(A, R)` → 3900 | U |
 | T36 | Events | install, uninstall, add en remove geven elk precies hun event, met de juiste topics en data (bij remove inclusief `previous_status`) | `enforce` geeft geen eigen event; een falende call geeft geen event | U |
 | T37 | TTL | Na een **geslaagde** `enforce`, na elke geslaagde beheercall en na elke leesfunctie (`get_recipients`, `get_recipient_status`, `get_delay_ledgers`) is de TTL ≥ `TTL_THRESHOLD`. Een mislukte call wordt volledig teruggedraaid, dus daar wordt de TTL niet gecontroleerd. Entry verlopen (ledger voorbij de TTL zonder gebruik): de lijst leest met de oude inhoud, `transfer` naar `X` slaagt, `get_delay_ledgers` klopt | Entry verlopen: nooit `NotInstalled` en nooit een lege lijst; `transfer` naar `Y` (niet op lijst) → 3906 | U |
+| T47 | TTL van instance en code | Na een geslaagde `install`, `add_recipient`, `remove_recipient`, leesfunctie en `enforce` (met de ledger zo ver vooruit dat de TTL onder `TTL_THRESHOLD` lag) zijn de TTL's van instance en code ≥ `TTL_THRESHOLD`. Op precies `TTL_THRESHOLD` wordt ook verlengd; één ledger erboven niet. Boven de drempel verandert er niets, en `uninstall` verlengt nooit. De `enforce` die verlengt, geeft geen event en telt drie rent-bumps (entry, instance, code) | — (een mislukte call wordt teruggedraaid, zoals bij T37) | U |
 | T38 | Uninstall laat anderen ongemoeid | Na uninstall van `(A, R1)` werken `(A, R2)` en `(B, R1)` gewoon | — (falende kant gedekt door T12) | U |
 
 **Over T37.** De SDK-28-testhost archiveert niet. Na de TTL leest een contract de oude waarde (probe van 2026-11-29, NOTES §11 B11). Dat lijkt op het netwerk na automatisch herstel. Het netwerkgeval zonder restore-lijst (`INVOKE_HOST_FUNCTION_ENTRY_ARCHIVED`, §4) is niet als unittest te dekken; dat hoort bij een testnet-test.

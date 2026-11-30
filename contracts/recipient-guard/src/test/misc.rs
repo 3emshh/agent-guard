@@ -1,7 +1,8 @@
 //! Getters, events, TTL and isolation: T35-T38.
 
 use soroban_sdk::{
-    testutils::storage::Persistent as _, testutils::Events as _, Address, Event, Map,
+    testutils::storage::Persistent as _, testutils::Deployer as _, testutils::Events as _, Address,
+    Event, Map,
 };
 
 use super::*;
@@ -241,6 +242,179 @@ fn t37_expired_entry_keeps_list() {
         s.try_enforce(RULE, &s.transfer(&y, 10)),
         E::RecipientNotAllowed,
     );
+}
+
+// ---------- T47: TTL of the contract instance and code ----------
+
+/// (instance, code) TTL of the recipient-guard contract.
+fn contract_ttls(s: &Setup) -> (u32, u32) {
+    let d = s.env.deployer();
+    (
+        d.get_contract_instance_ttl(&s.policy),
+        d.get_contract_code_ttl(&s.policy),
+    )
+}
+
+/// Same starting point with or without the fix: instance and code at `TTL_EXTEND_TO`,
+/// then two days later, so both are below `TTL_THRESHOLD` but not expired.
+fn contract_ttls_below_threshold(s: &Setup) {
+    s.env.as_contract(&s.policy, || {
+        s.env
+            .storage()
+            .instance()
+            .extend_ttl(TTL_EXTEND_TO, TTL_EXTEND_TO)
+    });
+    s.set_ledger(s.env.ledger().sequence() + 2 * DAY_IN_LEDGERS);
+    let (instance, code) = contract_ttls(s);
+    assert!(instance < TTL_THRESHOLD && code < TTL_THRESHOLD);
+}
+
+const EXTENDED: (u32, u32) = (TTL_EXTEND_TO, TTL_EXTEND_TO);
+
+#[test]
+fn t47_install_extends_instance_and_code_ttl() {
+    let s = setup();
+    let x = Address::generate(&s.env);
+    // Right after register both are at the host default, far below the threshold.
+    let (instance, code) = contract_ttls(&s);
+    assert!(instance < TTL_THRESHOLD && code < TTL_THRESHOLD);
+    s.install(RULE, &[plain(&x)]);
+    assert_eq!(contract_ttls(&s), EXTENDED);
+}
+
+#[test]
+fn t47_enforce_extends_instance_and_code_ttl() {
+    let s = setup();
+    let x = Address::generate(&s.env);
+    s.install(RULE, &[plain(&x)]);
+    contract_ttls_below_threshold(&s);
+    s.enforce(RULE, &s.transfer(&x, 10));
+    assert_eq!(contract_ttls(&s), EXTENDED);
+}
+
+#[test]
+fn t47_management_extends_instance_and_code_ttl() {
+    let s = setup();
+    let x = Address::generate(&s.env);
+    let y = Address::generate(&s.env);
+    s.install(RULE, &[plain(&x)]);
+
+    contract_ttls_below_threshold(&s);
+    s.client.add_recipient(&s.account, &RULE, &plain(&y));
+    assert_eq!(contract_ttls(&s), EXTENDED);
+
+    contract_ttls_below_threshold(&s);
+    s.client.remove_recipient(&s.account, &RULE, &plain(&y));
+    assert_eq!(contract_ttls(&s), EXTENDED);
+}
+
+#[test]
+fn t47_getters_extend_instance_and_code_ttl() {
+    let s = setup();
+    let x = Address::generate(&s.env);
+    s.install(RULE, &[plain(&x)]);
+
+    contract_ttls_below_threshold(&s);
+    s.client.get_recipients(&s.account, &RULE);
+    assert_eq!(contract_ttls(&s), EXTENDED);
+
+    contract_ttls_below_threshold(&s);
+    s.client.get_recipient_status(&s.account, &RULE, &plain(&x));
+    assert_eq!(contract_ttls(&s), EXTENDED);
+
+    contract_ttls_below_threshold(&s);
+    s.client.get_delay_ledgers(&s.account, &RULE);
+    assert_eq!(contract_ttls(&s), EXTENDED);
+}
+
+// Above the threshold nothing changes (the host extends only when TTL <= threshold).
+#[test]
+fn t47_no_extension_above_threshold() {
+    let s = setup();
+    let x = Address::generate(&s.env);
+    s.install(RULE, &[plain(&x)]);
+    s.set_ledger(START + 1);
+    let before = contract_ttls(&s);
+    s.enforce(RULE, &s.transfer(&x, 10));
+    assert_eq!(contract_ttls(&s), before);
+}
+
+// The host extends when TTL <= threshold (soroban-env-host-28.0.2 storage.rs:627).
+#[test]
+fn t47_extends_at_exact_threshold() {
+    for (advance, expect_extended) in [(DAY_IN_LEDGERS, true), (DAY_IN_LEDGERS - 1, false)] {
+        let s = setup();
+        let x = Address::generate(&s.env);
+        s.install(RULE, &[plain(&x)]);
+        s.set_ledger(START + advance);
+        let before = contract_ttls(&s);
+        let threshold = if expect_extended {
+            TTL_THRESHOLD
+        } else {
+            TTL_THRESHOLD + 1
+        };
+        assert_eq!(before, (threshold, threshold));
+        s.enforce(RULE, &s.transfer(&x, 10));
+        let expected = if expect_extended { EXTENDED } else { before };
+        assert_eq!(contract_ttls(&s), expected);
+    }
+}
+
+// SPEC §4: uninstall removes the entry and does not extend the contract.
+#[test]
+fn t47_uninstall_does_not_extend_instance_and_code() {
+    let s = setup();
+    let x = Address::generate(&s.env);
+    s.install(RULE, &[plain(&x)]);
+    contract_ttls_below_threshold(&s);
+    let before = contract_ttls(&s);
+    s.client.uninstall(&s.rule(RULE), &s.account);
+    assert_eq!(contract_ttls(&s), before);
+}
+
+// Rent bumps of the enforce call itself: data entry, instance and code when all three are
+// at or below the threshold, none above it. Fee estimates in the test host are rough
+// (soroban-sdk-28.0.0 env.rs:812-819); only the count is asserted.
+#[test]
+fn t47_enforce_counts_rent_bumps() {
+    let s = setup();
+    let x = Address::generate(&s.env);
+    s.install(RULE, &[plain(&x)]);
+
+    s.set_ledger(START + 1);
+    s.enforce(RULE, &s.transfer(&x, 10));
+    assert_eq!(
+        s.env
+            .cost_estimate()
+            .resources()
+            .persistent_entry_rent_bumps,
+        0
+    );
+
+    contract_ttls_below_threshold(&s);
+    s.enforce(RULE, &s.transfer(&x, 10));
+    assert_eq!(
+        s.env
+            .cost_estimate()
+            .resources()
+            .persistent_entry_rent_bumps,
+        3
+    );
+}
+
+// x402 exact rejects any contract event besides the token transfer (NOTES §12.11).
+#[test]
+fn t47_extending_enforce_emits_no_event() {
+    let s = setup();
+    let x = Address::generate(&s.env);
+    s.install(RULE, &[plain(&x)]);
+    contract_ttls_below_threshold(&s);
+    s.enforce(RULE, &s.transfer(&x, 10));
+    assert_eq!(
+        s.env.events().all(),
+        std::vec::Vec::<soroban_sdk::xdr::ContractEvent>::new()
+    );
+    assert_eq!(contract_ttls(&s), EXTENDED);
 }
 
 // ---------- T38: uninstall leaves others intact ----------

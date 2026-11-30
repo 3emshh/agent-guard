@@ -29,10 +29,15 @@ fn key(smart_account: &Address, context_rule_id: u32) -> RecipientGuardStorageKe
     RecipientGuardStorageKey::AccountContext(smart_account.clone(), context_rule_id)
 }
 
+/// Extends the entry and, with the same constants, this contract's own instance and
+/// WASM code (SPEC §4): otherwise the shared contract archives even while in daily use.
 fn extend_ttl(e: &Env, key: &RecipientGuardStorageKey) {
     e.storage()
         .persistent()
         .extend_ttl(key, TTL_THRESHOLD, TTL_EXTEND_TO);
+    e.storage()
+        .instance()
+        .extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
 }
 
 /// Reads the entry or fails with `NotInstalled`. Does not extend the TTL:
