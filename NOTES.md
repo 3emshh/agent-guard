@@ -759,6 +759,79 @@ Gevonden bij het groen krijgen van laag U. Geen van beide raakt de contractlogic
 - De 7 unviable: `key`, `load`, `read`, `arg`, `status`, `get_recipients` en `get_recipient_status` met hun body vervangen door `Default::default()`. Dat compileert niet: de Soroban-types die ze teruggeven, hebben geen `Default`. Geen gat. Wel zijn deze functies daardoor niet als geheel weggemuteerd; de mutanten binnen `status` zijn wel gevangen.
 - Valkuil op Windows: een linkerfout of bestandslock geeft `unviable`, niet `missed`. Bij een onverwachte unviable de log in `mutants.out/log/` lezen en die mutant opnieuw draaien.
 
+### 12.10 Testnet met een echte OZ smart account (stap 7, 2026-11-30)
+
+Alleen testnet (protocol 30). Herhalen: [scripts/testnet/README.md](scripts/testnet/README.md). Explorer: `https://stellar.expert/explorer/testnet/tx/<hash>` en `/contract/<id>`.
+
+**Opzet**
+- Zelf gedeployd uit de OZ-clone op `v0.8.0` (MIT, ongewijzigd): `multisig-account-example`, `multisig-ed25519-verifier-example`, `multisig-threshold-policy-example`. Plus recipient-guard uit deze repo.
+- Rule 0 `Default`: alleen de eigenaarsleutel, geen policies (admin). Rule 1 `CallContract(XLM-SAC)`: alleen de agentsleutel, `simple_threshold(1)`, daarna recipient-guard via `add_policy` (volgorde `[threshold, guard]`, `policy_ids [0, 1]`). Wachttijd 30 ledgers, startlijst `[X, (verifier-C, Some(7))]`.
+- Sleutels in de CLI-keystore (`~/.config/stellar`), niet in de repo. Fees betaald door `deployer`.
+- Client: `scripts/testnet/sa.mjs` met `@stellar/stellar-sdk` 17.4.0, geen smart-account-kit. `authorizeEntry` levert de `signature_payload` (v1 of v2/CAP-71). Het script tekent `sha256(AuthDigestPreimage.to_xdr())` en zet een `AuthPayload` als signature. Daarna een enforce-simulatie, die de echte `__check_auth` draait.
+
+**WASM-hashes (sha256, gelijk aan de upload-hash)**
+
+| Contract | Hash |
+|---|---|
+| account | `223a4d56afb6c75f251e559d973e6f0b7893b300d3a67337714c4ee06cf71c2c` |
+| ed25519-verifier | `e52f9ec4ab5ba4960a6a22f9e3506e1f0e08dc8e289fba54ce43c5812e1b5d29` |
+| threshold-policy | `f0273a4592b59517e35c38c0af4b66033e8e92c8dcc09026d1d87addb4f09771` |
+| recipient-guard | `2cb4407516d983ae45911dcf11111397674a47a35979aa68ffabf843e47b7906` |
+
+- Het account-WASM is **niet** `c514d35e…`, de v0.8.0-hash die smart-account-kit kent (§7). Zelfde bron, andere build (toolchain `stable` uit `rust-toolchain.toml`, niet gepind). smart-account-kit zou dit account dicht laten falen (`AuthDigestSchemeError`), tenzij de hash via `authDigestSchemes` wordt toegevoegd. Ons script kijkt niet naar de WASM-hash.
+
+**Contracten**
+
+| Rol | ID |
+|---|---|
+| smart account | [`CAOZXXNT7PXIN53GVG5Y74GEIJFYQ47CUSOA42KKOT3A4P7U7YZZXFD4`](https://stellar.expert/explorer/testnet/contract/CAOZXXNT7PXIN53GVG5Y74GEIJFYQ47CUSOA42KKOT3A4P7U7YZZXFD4) |
+| ed25519-verifier | [`CDRXRSR5GP2CH44ZV5YN4QYNXGSV6EVYZ2OPP3EYD6MDVA4IS5RN2TLR`](https://stellar.expert/explorer/testnet/contract/CDRXRSR5GP2CH44ZV5YN4QYNXGSV6EVYZ2OPP3EYD6MDVA4IS5RN2TLR) |
+| simple_threshold | [`CBB4AFINYDKR2PJPFRBYMDVB4BRJIUOYXROP7S5IOBSJ4WAGHLM4S2R4`](https://stellar.expert/explorer/testnet/contract/CBB4AFINYDKR2PJPFRBYMDVB4BRJIUOYXROP7S5IOBSJ4WAGHLM4S2R4) |
+| recipient-guard | [`CCBIQ42GNBVCKFGXXYYMJ74LQNYOCQ7N55Z6GTZ6AOBBFRYGVDI7UHP7`](https://stellar.expert/explorer/testnet/contract/CCBIQ42GNBVCKFGXXYYMJ74LQNYOCQ7N55Z6GTZ6AOBBFRYGVDI7UHP7) |
+| XLM-SAC | `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC` |
+
+Adressen: X `GC44VHM3ARONNNUAY2AFRMY3EYZVZAD7POFPXTPDVCLXPHIQ7GHOO7JR`, Y `GCXNNOS5VK7XHE32AHBZ2PE45TFFGXLAQ5XU4JEKP45SPGGOBSGPTICM`, Z `GCW5QQC2FTZACF4TT4ZYXQ5DWWLTQ5MQ4FRT2JZVPILC2YWUYND4XDMO`. Eigenaar-pubkey `5d44ef50…8543`, agent-pubkey `91a7617b…2854`.
+
+**Transacties**
+
+| Stap | Hash |
+|---|---|
+| upload account | [`8e00c3d0…`](https://stellar.expert/explorer/testnet/tx/8e00c3d046d5712853cf6dd958ece2674de15b10dd1aab3566cd5488f68ca77e) |
+| upload verifier | [`aa62792d…`](https://stellar.expert/explorer/testnet/tx/aa62792d700d4b4d1d337f86fe43ef48fde170e8beee3d17ba2d9af1f997bdfa) |
+| upload threshold | [`f5a8a3ad…`](https://stellar.expert/explorer/testnet/tx/f5a8a3ada39fead9595261b97efad4f0f90aa8cf272e6d8223a3381fd8ec73a1) |
+| upload recipient-guard | [`f3d12406…`](https://stellar.expert/explorer/testnet/tx/f3d12406f4f3b1f67f8995d6c688354979a603680d433ecd816c8c635d15639e) |
+| deploy verifier | [`d2454f57…`](https://stellar.expert/explorer/testnet/tx/d2454f57277f0cfa1a9aa63a2fd384b012b5cc8647062d60bf66d7f756dde25e) |
+| deploy threshold | [`4a6f6f81…`](https://stellar.expert/explorer/testnet/tx/4a6f6f81d6d3a74a1a06e41b8c49fc11cc704c394d345733b1c8a2614a767e8e) |
+| deploy recipient-guard | [`9a6a381a…`](https://stellar.expert/explorer/testnet/tx/9a6a381a1164d750aabae76b0d6238783e8a48722f41d7521d23cdb5c6624a46) |
+| deploy account | [`1b22b725…`](https://stellar.expert/explorer/testnet/tx/1b22b725f4b8253f76aa8d10c334deffa6803af467a8ce3a8e5ab24d939e0c04) |
+| 100 XLM naar account | [`ad75a0b8…`](https://stellar.expert/explorer/testnet/tx/ad75a0b80d483d0cc9a7b6b27b74c3ded6c9fec7487ce25e6c25f204e68365e5) |
+| `add_context_rule` (rule 1) | [`0b2ccac9…`](https://stellar.expert/explorer/testnet/tx/0b2ccac9348075976c26e55383ff4e70d9c6e73e44dfb2103d16ecad8439f0f6) |
+| `add_policy` recipient-guard | [`077399bd…`](https://stellar.expert/explorer/testnet/tx/077399bd5ee8a997c5fb35cdf96f4260ae962e9d74a51b821d5bcf6b88a40b3c) |
+| agent → X, 1 XLM | [`2caf612b…`](https://stellar.expert/explorer/testnet/tx/2caf612b4003a58aba929505470c2bcf8201603fee45d0726ef6eb564654659e) |
+| `add_recipient` Z | [`5783b604…`](https://stellar.expert/explorer/testnet/tx/5783b6049b457e2b4514682a449dbae6bb9da8adf06fdfe87d038446920ab4eb) |
+| agent → `W…`(verifier, 7), 1 XLM | [`4dd9eae2…`](https://stellar.expert/explorer/testnet/tx/4dd9eae204bf696154d5f7f03b9436618a313c32558db24b491a466c3c4d3275) |
+| agent → Z na de wachttijd, 1 XLM | [`f7994c7f…`](https://stellar.expert/explorer/testnet/tx/f7994c7f845d3456eb9ed471bb5e78263eb06f03714a97b4305093aa326c4ddb) |
+
+**Bewijs**
+1. **Naar X geslaagd.** Saldo account 1000000000 → 990000000 stroops, X 100000000000 → 100010000000. De fee betaalde `deployer`.
+2. **Naar Y geweigerd met 3906.** Alleen een enforce-simulatie, niet verstuurd (afspraak). De host geeft `Error(Auth, InvalidAction)`. De diagnostische events tonen: verifier `verify` → `true`, `simple_threshold.enforce` slaagt, recipient-guard faalt met `Error(Contract, #3906)`, en de account geeft die door uit `__check_auth`. Saldo Y blijft 100000000000.
+3. **Wachttijd.** `add_recipient(account, 1, Z)` op ledger ~5995646 geeft `Pending(5995676)`. Een betaling naar Z in die periode: simulatie `Error(Contract, #3907)`. Na ledger 5995676 is de status `Active` en slaagt de betaling: account 980000000 → 970000000, Z 100000000000 → 100010000000.
+4. **Muxed contract-adressen (CAP-84, SPEC §7.1): werkt met SDK 28.** Lijstregel `(verifier-C, Some(7))`.
+   - Naar `WDRXRSR5…A5YSK` = (verifier-C, 7): verstuurd, geslaagd. Saldo verifier-C 0 → 10000000.
+   - Naar `WDRXRSR5…BCPNI` = (verifier-C, 8): simulatie `#3906`.
+   - Naar `CDRXRSR5…TLR` zonder id: simulatie `#3906`.
+   - In de diagnostische events komt `to` in de `enforce`-context binnen als `ScAddress` type 5 (`muxedContract`, `id 8`, contract-ID van de verifier). Dat beantwoordt open vragen 2, 3 en 4: `MuxedAddress::try_from_val` + `.address()` / `.id()` uit een met SDK 28 gebouwd contract werkt op een `W…`-ontvanger, en de SAC accepteert een muxed contract-adres als `to`.
+5. **SPEC §2-opzet bevestigd** met `get_context_rule`: de agentsleutel zit alleen in rule 1, de eigenaar alleen in rule 0. `get_context_rules_count` = 2.
+
+**Ook gezien**
+- RPC-simulatie zonder auth-entries geeft v2-credentials (`sorobanCredentialsAddressV2`, CAP-71). De `signature_payload` hangt dan ook aan het account-adres. `authorizeEntry` regelt dat; de OZ-account accepteert het.
+- `cargo test` na deze stap: 157 passed.
+
+**Open**
+- Niet op testnet getest: de agent die zelf `add_recipient` probeert (verwacht 3002/3016, SPEC §2). Kan als losse simulatie.
+- Een mislukte transactie met 3906 on-chain (met hash) is niet gemaakt; het bewijs is de enforce-simulatie.
+- Het transfer-event van de W-betaling (bevat het `to_muxed_id` 7?) niet nagekeken.
+
 ---
 
 ## Ideeën
@@ -835,7 +908,7 @@ Gevolg van N-01 (§12.2, punt 1; SPEC §2 "Harde eisen aan de integrator"). reci
 ## Open vragen
 
 1. ~~Welke SDK-route?~~ Beslist: SDK 28 met stellar-accounts 0.8.0 (zie "Beslissingen").
-2. **Muxed contract-adressen op protocol 30 testen op testnet.**
+2. **Muxed contract-adressen op protocol 30 testen op testnet.** Beantwoord: werkt, zie §12.10 punt 4.
    - Werkt `MuxedAddress::try_from_val` met `.address()` uit een contract dat met SDK 28 is gebouwd, op een `W…`-adres (CAP-84)? De SDK-28-doc zegt nog dat muxed contract-adressen niet bestaan.
    - Testnet draait protocol 30.
    - Testplan: een SAC-`transfer` naar een muxed contract-adres via een smart account met recipient-guard. Verwacht: het onderliggende `C…`-adres wordt tegen de allowlist gecontroleerd.
@@ -844,8 +917,8 @@ Gevolg van N-01 (§12.2, punt 1; SPEC §2 "Harde eisen aan de integrator"). reci
    - Komt er later een plafond per ontvanger (een teller per `(smart_account, rule, ontvanger)`), dan telt een geautoriseerde transfer die nooit wordt uitgevoerd tóch mee.
    - Te beslissen: accepteren en documenteren zoals OZ, of het plafond anders opzetten.
    - Ook te bepalen: hoe herstel werkt (reset via uninstall/install, of een eigen functie).
-3. Accepteert de SAC op protocol 30 een muxed contract-adres als `to`? Niet gevonden.
-4. Hoe zijn de `args` in een `Context` precies gecodeerd als de caller een muxed `to` meegeeft: komt die als `MuxedAddressObject` in `__check_auth`? Verwacht wel, gezien `sdk29:muxed_address.rs:138-152`, maar niet geverifieerd.
+3. Accepteert de SAC op protocol 30 een muxed contract-adres als `to`? Ja, zie §12.10 punt 4.
+4. Hoe zijn de `args` in een `Context` precies gecodeerd als de caller een muxed `to` meegeeft: komt die als `MuxedAddressObject` in `__check_auth`? Voor een muxed contract-adres: ja, als `ScAddress` type 5 (§12.10 punt 4). Een muxed G-adres (`M…`) is op testnet niet apart getest; in de testhost wel (§12.8 punt 7).
 5. Waarom is OZ#957 gesloten zonder merge? Geen reden te vinden. OZ#908 staat nog open.
 6. Wordt OZ#998 (Security Warning + testutils) gemerged vóór een v0.9.0, en zit het dan in een audit?
 7. Moet recipient-guard ook `transfer_from` en `approve` afvangen of juist toestaan? Bij spending_limit worden die geweigerd.
