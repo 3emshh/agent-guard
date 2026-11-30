@@ -832,6 +832,78 @@ Adressen: X `GC44VHM3ARONNNUAY2AFRMY3EYZVZAD7POFPXTPDVCLXPHIQ7GHOO7JR`, Y `GCXNN
 - Een mislukte transactie met 3906 on-chain (met hash) is niet gemaakt; het bewijs is de enforce-simulatie.
 - Het transfer-event van de W-betaling (bevat het `to_muxed_id` 7?) niet nagekeken.
 
+### 12.11 x402 (exact scheme) met recipient-guard op testnet (2026-11-30)
+
+Alleen testnet. Facilitator: de echte code van `@x402/stellar` 2.31.0, in hetzelfde proces (`node sa.mjs x402 …`). Geen HTTP-laag, geen facilitator van derden. Herhalen: [scripts/testnet/README.md](scripts/testnet/README.md).
+
+**Resultaat**
+- **recipient-guard is x402-compatibel.** Via een rule met alleen recipient-guard slaagt verify en settle naar X. Naar Y faalt verify met 3906 in de simulatie.
+- **`simple_threshold` is dat niet.** Elke rule met `simple_threshold` faalt de event-check, net als `spending_limit` in x402#3764.
+
+**Wat de facilitator controleert (2.31.0, bron nagelezen in `node_modules`)**
+- `verify`: precies één op `transfer` op `asset` → `payTo` en bedrag → `simulateTransaction(tx)` → `minResourceFee + inclusionFee ≤ maxTransactionFeeStroops` → `validateSimulationEvents` → auth-entries.
+- `validateSimulationEvents`: elk event van het type `contract` moet `transfer` zijn, van het asset-contract, en het moet er precies één zijn. Anders `invalid_exact_stellar_payload_event_not_transfer`.
+- Auth-entries: adres-credentials v1 of v2 (CAP-71), expiration ≤ maxLedger + 2, geen sub-invocations, de payer heeft getekend.
+- `settle` bouwt de tx opnieuw op met de facilitator als source en de sorobanData uit de eigen simulatie.
+- 2.31.0 hangt af van `@stellar/stellar-sdk ^16.4.1`. npm installeert die genest; onze scripts blijven op 17.4.0. Client en facilitator wisselen alleen base64-XDR uit.
+
+**Events en fees van de bestaande betalingen (rule 1, `[simple_threshold, recipient-guard]`)**
+
+| tx | contract-events | resource fee (opgegeven) | fee betaald | rent |
+|---|---|---|---|---|
+| 2caf612b (→ X) | `simple_enforced` (simple_threshold), `transfer` | 125974 | 106896 | 93933 |
+| 4dd9eae2 (→ W…) | idem | 227873 | 195428 | 182903 |
+| f7994c7f (→ Z) | idem | 19461 | 14276 | 1312 |
+
+- De account, de verifier en recipient-guard sturen geen events. Alleen `simple_threshold` stuurt `simple_enforced`, met `{authenticated_signers, context, context_rule_id}`.
+- Het niet-terugbetaalbare deel is steeds ~11k. Het verschil zit in rent. In 2caf612b was dat de TTL-verlenging van de `AccountContext`-entry van `simple_threshold` (key-hash `70a06fb6…`, ledger 6116559 → 6514043). De oorzaak van 4dd9eae2 is niet nagekeken (waarschijnlijk een nieuwe SAC-balance-entry voor de verifier).
+
+**Bevinding: de standaard-x402-client kan niet tekenen voor een OZ smart account.**
+- `ExactStellarScheme.createPaymentPayload` (client) roept `signAuthEntries({ address, signAuthEntry, expiration })` aan zonder eigen `authorizeEntry`. `signAuthEntry` geeft bytes terug. De SDK maakt daar een ed25519-accounthandtekening van en controleert die tegen het adres van de entry.
+- Voor een C-adres faalt dat: in SDK 16.4.1 via `Keypair.fromPublicKey(C…)`, in 17.4.0 met een expliciete fout ("sign for a contract address with a callback returning { signatureScVal }"). Een eigen `signAuthEntry` is dus niet genoeg.
+- Onze client volgt de stappen van 2.31.0 één voor één (`AssembledTransaction.build` → maxLedger zoals de client → `signAuthEntries`). Het enige verschil: een eigen `authorizeEntry` die een OZ v0.8 `AuthPayload` als `signatureScVal` teruggeeft (dezelfde ondertekening als `sa.mjs`, §12.10). SDK 17.4 ondersteunt die parameter (`contract/assembled_transaction.js:648-727`).
+
+**Opzet**
+- Nieuwe rule 2 `agent-x402`: `CallContract(XLM-SAC)`, signer `External(verifier, agent2)` (pubkey `5da00dc1…bc24`), alleen recipient-guard (`delay 30`, lijst `[X]`), geïnstalleerd via `add_context_rule`. Klopt met SPEC §2: met één signer is `simple_threshold` niet nodig, en `agent2` zit alleen in deze rule. Rule 1 bleef ongewijzigd, voor de vergelijking.
+- Facilitator: sleutel `facilitator` (`GBUCEJJT…SL7A`, friendbot) in de CLI-keystore, `createEd25519Signer(secret, "stellar:testnet")`.
+- `maxTransactionFeeStroops = 300000`: boven de duurste gemeten agentbetaling (227873) en boven de ~290k uit #3764, zodat een rent-piek verify niet vals laat falen. De facilitator kan zo hooguit 0,03 XLM per tx kwijtraken. De standaard is 50000.
+- `maxTimeoutSeconds 60`, bedrag 10000000 (1 XLM), asset XLM-SAC.
+
+**Transacties**
+
+| Stap | Hash |
+|---|---|
+| `add_context_rule` rule 2 | [`a88d96d8…`](https://stellar.expert/explorer/testnet/tx/a88d96d8f1a765c40d22ef83c788f55b0f554dceb6814aa0c3ed215b45808812) |
+| TTL `ContextRuleData(2)` | [`85af40dd…`](https://stellar.expert/explorer/testnet/tx/85af40dd79c01cd32b8bdbed02daa8ae1d78f4dfb0049ef6c3539091fe45ff63) |
+| TTL `SignerData(2)` | [`e90e0a77…`](https://stellar.expert/explorer/testnet/tx/e90e0a77cefaf6449e23be496b571c97ea26cbe5a987c32f5fcec6f9b76d3bc8) |
+| x402 settle, rule 2 → X, 1 XLM | [`ae547a3e…`](https://stellar.expert/explorer/testnet/tx/ae547a3e3be4908f60e27915184157c250f3f5a46ad01c8ca9da5ffd00ad7bb3) |
+
+**Bewijs**
+1. **(a) Rule 2 → X: verify en settle geslaagd.**
+   - verify `{"isValid":true}`, `minResourceFee 16970`. Enig contract-event in de simulatie: de `transfer` van de SAC.
+   - settle `success: true`, tx `ae547a3e…` op ledger 5996271. Source is de facilitator. Resource fee 16970, betaald 11999, waarvan rent 1312. On-chain ook alleen het `transfer`-event.
+   - Saldo account 970000000 → 960000000, X 100010000000 → 100020000000.
+2. **(b) Rule 2 → Y: verify geweigerd.** verify `invalid_exact_stellar_payload_simulation_failed`. De facilitator logt alleen `HostError: Error(Auth, InvalidAction)`. De diagnostische events van dezelfde simulatie tonen recipient-guard `Error(Contract, #3906)`, en de account geeft die door. Er is niets verstuurd.
+3. **(4) Rule 1 → X: #3764-mechanisme gereproduceerd.** De simulatie slaagt (`minResourceFee 19461`), met als contract-events `simple_enforced` (simple_threshold) en `transfer`. verify geeft `invalid_exact_stellar_payload_event_not_transfer`. Dit is dezelfde controle en dezelfde fout als in #3764, met `simple_threshold` in plaats van `spending_limit`. `spending_limit` is niet zelf gedeployd.
+
+**Bevinding: `fee_exceeds_maximum` bij het eerste gebruik van een nieuwe rule.**
+- Eerste x402-dry-run via de net gemaakte rule 2: `minResourceFee 444000`. verify gaf `invalid_exact_stellar_payload_fee_exceeds_maximum` ("simulation-derived fee 444100 stroops exceeds ceiling 300000 stroops"). De events waren in orde: alleen de `transfer`.
+- Oorzaak: de OZ-account verlengt bij elke read de TTL van zijn persistent entries zodra er minder dan 29 dagen over zijn, tot 30 dagen (`get_persistent_entry`, `stellar-accounts-0.8.0/src/smart_account/storage.rs:1604-1614`; `SMART_ACCOUNT_EXTEND_AMOUNT = 30 * DAY_IN_LEDGERS`, `SMART_ACCOUNT_TTL_THRESHOLD = EXTEND_AMOUNT - DAY_IN_LEDGERS`, `mod.rs:570-571`). `add_context_rule` maakt `ContextRuleData(id)` en `SignerData(id)` aan met de minimale TTL (hier 120944 ledgers over). De eerste betaling via die rule betaalt dus de rent om beide naar 30 dagen te brengen.
+- Niet recipient-guard: zijn entry voor rule 2 had na `install` al 518385 ledgers over.
+- Na het verlengen van beide entries (`stellar contract extend`, 518400 ledgers, betaald door `deployer`: [`85af40dd…`](https://stellar.expert/explorer/testnet/tx/85af40dd79c01cd32b8bdbed02daa8ae1d78f4dfb0049ef6c3539091fe45ff63) fee 213086, [`e90e0a77…`](https://stellar.expert/explorer/testnet/tx/e90e0a77cefaf6449e23be496b571c97ea26cbe5a987c32f5fcec6f9b76d3bc8) fee 161069) zakte `minResourceFee` naar 16970 en gaf verify `isValid: true`.
+- Hetzelfde patroon komt terug zodra een entry weer onder de 29 dagen zakt. Elke policy met eigen TTL-logica doet mee: in tx 2caf612b kwam 93933 van de 106896 stroops uit de verlenging van de `AccountContext`-entry van `simple_threshold`. Het ~290k-bedrag uit x402#3764 heeft waarschijnlijk dezelfde oorzaak (niet nagekeken).
+- **Tip voor integrators:** verleng de TTL van een nieuwe agent-rule (`ContextRuleData(id)`, `SignerData(id)`, en de entries van de policies) meteen na `add_context_rule`, bijvoorbeeld met `stellar contract extend --key-xdr …`. Anders faalt de eerste x402-betaling in verify op het fee-plafond van de facilitator (standaard 50000), of betaalt de facilitator de rent. Een monitor die deze TTL's ruim boven de drempel houdt, voorkomt de latere pieken.
+
+**Gevolgen**
+- Wie recipient-guard met x402 wil gebruiken, zet de agent-rule op met één signer en zonder `simple_threshold`. Met meerdere verplichte signers (SPEC §2, lege signerset) is er nu geen x402-compatibele opzet met de OZ-policies: `simple_threshold` en `weighted_threshold` sturen allebei een event in `enforce` (`simple_enforced`, `weighted_enforced`; `stellar-accounts-0.8.0/src/policies/simple_threshold.rs:181-204`, `weighted_threshold.rs:312-341`, alleen in de bron nagelezen). Dat blijft zo zolang x402 alleen `transfer`-events toelaat.
+- recipient-guard moet ook in v0.3 (plafond) geen event sturen in `enforce`. Anders verliest hij deze compatibiliteit.
+
+**Open**
+- De HTTP-laag (x402 resource server, paywall, `x402Facilitator`-registratie) is niet getest. Alleen `ExactStellarScheme.verify` en `settle` direct.
+- `@x402/stellar` 2.32.0 (20-11-2026, gebouwd op SDK 17.4) is niet getest.
+- `spending_limit` zelf is niet gedeployd; #3764 is alleen via hetzelfde mechanisme gereproduceerd.
+- De rent-piek die recipient-guard zelf veroorzaakt als zijn entry onder `TTL_THRESHOLD` zakt, is niet gemeten.
+
 ---
 
 ## Ideeën

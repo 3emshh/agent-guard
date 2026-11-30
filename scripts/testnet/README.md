@@ -94,7 +94,7 @@ Get the XLM SAC: `stellar contract id asset --asset native --network testnet`.
 Create `scripts/testnet/deployment.json`. It holds only public IDs and is gitignored.
 
 ```json
-{ "account": "C...", "verifier": "C...", "threshold": "C...", "guard": "C...", "sac": "C...", "agentRule": 1 }
+{ "account": "C...", "verifier": "C...", "threshold": "C...", "guard": "C...", "sac": "C...", "agentRule": 1, "x402Rule": 2 }
 ```
 
 ### 5. Fund the account and set up rule 1
@@ -128,6 +128,53 @@ stellar contract invoke --contract-id <account> --source deployer --network test
 stellar contract invoke --contract-id <guard> --source deployer --network testnet --send=no -- get_recipients --smart_account <account> --context_rule_id 1
 stellar contract invoke --contract-id <sac> --source deployer --network testnet --send=no -- balance --id <address>
 ```
+
+## x402 (exact scheme)
+
+Results of the run on 2026-11-30 are in [NOTES.md](../../NOTES.md) §12.11.
+
+`node sa.mjs x402 <rule> <to> <stroops>` pays with the x402 `exact` scheme. The facilitator is the real `ExactStellarScheme` from `@x402/stellar` 2.31.0, run in the same process with its own testnet key. There is no HTTP server and no third-party facilitator. Without `--send` the script only runs `verify`. With `--send` it also runs `settle` and checks the balances.
+
+### Why a separate rule
+
+The facilitator accepts only one kind of contract event in the simulation: the token's `transfer`. `simple_threshold` emits `simple_enforced`, so rule 1 always fails with `invalid_exact_stellar_payload_event_not_transfer`. recipient-guard emits no event. Rule 2 therefore has one signer (`agent2`) and recipient-guard as its only policy. With one signer, `simple_threshold` is not needed (SPEC §2).
+
+### Steps
+
+```
+stellar keys generate facilitator --fund --network testnet
+stellar keys generate agent2 --network testnet
+node sa.mjs add-x402-rule 30 <X> --send
+```
+
+Check that the new rule has `id` 2, and add `"x402Rule": 2` (the real id) to `deployment.json`.
+
+A new rule's `ContextRuleData(id)` and `SignerData(id)` start with the minimum TTL. The first payment then pays rent to extend them (444000 stroops on the first run), which is above the facilitator's fee ceiling. Extend them first. Get `<key-xdr>` as the base64 `ScVal` of `vec[Symbol("ContextRuleData"), u32(id)]`, and the same for `SignerData`:
+
+```
+stellar contract extend --id <account> --key-xdr <key-xdr> --durability persistent --ledgers-to-extend 518400 --source-account deployer --network testnet
+```
+
+Then:
+
+```
+node sa.mjs x402 2 <Y> 10000000           # verify: invalid_exact_stellar_payload_simulation_failed, diagnostic #3906
+node sa.mjs x402 1 <X> 10000000           # verify: invalid_exact_stellar_payload_event_not_transfer (simple_threshold)
+node sa.mjs x402 2 <X> 10000000 --send    # verify isValid, settle, balance check
+```
+
+Before calling the facilitator, the script runs the same simulation the facilitator runs. It prints `minResourceFee`, the contract events and, on failure, the contract error codes. The facilitator itself only reports `simulation_failed`.
+
+### Settings
+
+- `maxTransactionFeeStroops = 300000` (`X402_MAX_FEE_STROOPS` in `sa.mjs`). The default is 50000. Measured agent payments cost 14276 to 195428 stroops (resource fee up to 227873). Rent for TTL extensions accounts for almost all of that range.
+- `maxTimeoutSeconds = 60`, asset is the XLM SAC, `areFeesSponsored: true`. The facilitator pays the fee.
+
+### Limit of the x402 client
+
+The stock client (`@x402/stellar/exact/client`) cannot sign for an OpenZeppelin smart account. It hands `signAuthEntry` to `AssembledTransaction.signAuthEntries` without a custom `authorizeEntry`, so the SDK turns the returned bytes into an ed25519 account signature. For a `C…` address that fails. `sa.mjs` follows the same client steps (`AssembledTransaction.build`, the same `maxLedger`, `signAuthEntries`), but passes its own `authorizeEntry`. That callback returns the OZ v0.8 `AuthPayload` as `signatureScVal`.
+
+`@x402/stellar` 2.31.0 depends on `@stellar/stellar-sdk` 16.x. npm installs that copy nested under it. The scripts keep using 17.4.0.
 
 ## How `sa.mjs` signs
 
