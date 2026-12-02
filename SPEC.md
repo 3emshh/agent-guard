@@ -193,7 +193,7 @@ Een ontvanger is **actief** als `e.ledger().sequence() >= active_from`. Op ledge
 | 11 | `args[1]` decodeert als `MuxedAddress` | `NotAllowed` (3904) |
 | 12 | `Recipient { address, id }` staat op de lijst | `RecipientNotAllowed` (3906) |
 | 13 | ontvanger is actief (`sequence >= active_from`) | `RecipientPending` (3907) |
-| 14 | TTL verlengen: de entry, en de contract-instance plus WASM-code van recipient-guard (§4) | — |
+| 14 | TTL verlengen: de entry, en de contract-instance plus WASM-code van recipient-guard (§4) | - |
 
 - Controle 8: normaal vraagt een token alleen `from.require_auth()`, dus `from` is altijd de account. De check is een extra laag tegen een token dat de auth van iemand anders vraagt.
 - Controle 4: `install` weigert al andere rule-types. De check blijft, zodat `enforce` niet op `install` hoeft te vertrouwen.
@@ -285,7 +285,7 @@ pub struct RecipientGuardData {
   - Met max 20 ontvangers blijft de entry klein (orde 1-2 KB), ver onder de limiet van 65.536 bytes.
 - `Map` voorkomt dubbele ontvangers vanzelf.
 - **TTL:** bij elke read en write: `extend_ttl(key, TTL_THRESHOLD, TTL_EXTEND_TO)`. Een actieve agent houdt de entry dus levend.
-- **TTL van het contract zelf:** bij elke geslaagde call die de entry verlengt (enforce, install, add_recipient, remove_recipient en de leesfuncties) ook `e.storage().instance().extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO)`. Dat verlengt de contract-instance en de WASM-code van recipient-guard, elk alleen als die `TTL_THRESHOLD` ledgers of minder over heeft (`soroban-sdk-28.0.0/src/storage.rs:609-624`). Zonder dit archiveert het gedeelde contract na de start-TTL, ook als het dagelijks gebruikt wordt; elke account hangt dan van automatisch herstel af (AUDIT-FINDINGS-MAP rij 15, 51). Geen event. `uninstall` verlengt niet.
+- **TTL van het contract zelf:** bij elke geslaagde call die de entry verlengt (enforce, install, add_recipient, remove_recipient en de leesfuncties) ook `e.storage().instance().extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO)`. Dat verlengt de contract-instance en de WASM-code van recipient-guard, elk alleen als die `TTL_THRESHOLD` ledgers of minder over heeft (`soroban-env-host-28.0.2/src/storage.rs:627`; de doc in `soroban-sdk-28.0.0/src/storage.rs:609-624` zegt "below", maar de host vergelijkt met `<=`). Zonder dit archiveert het gedeelde contract na de start-TTL, ook als het dagelijks gebruikt wordt; elke account hangt dan van automatisch herstel af (AUDIT-FINDINGS-MAP rij 15, 51). Geen event. `uninstall` verlengt niet.
   - Wie betaalt: de eerste verlenging (van de start-TTL naar `TTL_EXTEND_TO`) betaalt normaal de eerste `install`, dus de eigenaar. Daarna betaalt de aanvulling de eerste geslaagde call nadat instance of code tot `TTL_THRESHOLD` is gezakt, van welke account ook. Meestal is dat een agentbetaling, onder x402 dus de facilitator. Na een stille periode kan dat tot ~29 dagen rent voor instance en WASM-code in één betaling zijn. Gaat de fee daardoor over het plafond van de facilitator, dan faalt de betaling veilig (`fee_exceeds_maximum`) en gaat er geen geld weg (NOTES §12.11).
 - **Gearchiveerde entry:** wordt de entry 30 dagen niet gebruikt, dan wordt hij gearchiveerd. Sinds protocol 23 (CAP-0066) geldt dan (NOTES §11, "T37"):
   - Een gesimuleerde transactie zet de entry in haar restore-lijst. Het netwerk herstelt de entry automatisch, met de oude inhoud, vóórdat `enforce` draait. Daarna werkt `enforce` gewoon op de oude, volledige lijst.
@@ -307,7 +307,7 @@ Alle events gebruiken `#[contractevent]` en hebben `smart_account` en `context_r
 | Event | Data | Wanneer |
 |---|---|---|
 | `RecipientGuardInstalled` | `delay_ledgers: u32`, `recipients: Vec<Recipient>` | `install` |
-| `RecipientGuardUninstalled` | — | `uninstall` |
+| `RecipientGuardUninstalled` | - | `uninstall` |
 | `RecipientAdded` | `recipient: Recipient`, `active_from: u32` | `add_recipient` |
 | `RecipientRemoved` | `recipient: Recipient`, `previous_status: RecipientStatus` (altijd `Pending(active_from)` of `Active`, nooit `NotListed`) | `remove_recipient` |
 
@@ -383,7 +383,7 @@ Elke regel krijgt minstens één test die moet **slagen** en één die moet **fa
 | T18 | Auth van de account | `enforce` met auth van `A` | `enforce` zonder auth van `A` → authfout | U |
 | T19 | Contexttype | `Context::Contract` | `Context::CreateContractHostFn` / `CreateContractWithCtorHostFn` → 3904; `enforce` met een `context_rule` van type `Default` (controle 4) → 3904 | U |
 | T20 | Vorm van de args | 3 args met juiste types | 2 args, 4 args → 3904; `to` is een `i128` → 3904; `amount` is een `Address` → 3904; `from` is geen `Address` → 3904 | U |
-| T21 | Volgorde van controles | — | Lege signers én onbekende ontvanger → 3903 (niet 3906); `approve` met bedrag 0 → 3904 (niet 3905); lege signers zonder install → 3903 (niet 3900); `approve` zonder install → 3900 (niet 3904); bedrag 0 naar onbekende ontvanger → 3905 (niet 3906); bedrag 0 met `to` als `i128` → 3905 (niet 3904); zonder auth van `A` met lege signers → authfout (niet 3903) | U |
+| T21 | Volgorde van controles | - | Lege signers én onbekende ontvanger → 3903 (niet 3906); `approve` met bedrag 0 → 3904 (niet 3905); lege signers zonder install → 3903 (niet 3900); `approve` zonder install → 3900 (niet 3904); bedrag 0 naar onbekende ontvanger → 3905 (niet 3906); bedrag 0 met `to` als `i128` → 3905 (niet 3904); zonder auth van `A` met lege signers → authfout (niet 3903) | U |
 
 ### 6.3 Install
 
@@ -393,7 +393,7 @@ Elke regel krijgt minstens één test die moet **slagen** en één die moet **fa
 | T23 | Dubbele install | Eerste install | Tweede install op `(A, R)` → 3901; tweede install met `delay = 0` → 3901 (niet 3910) | U |
 | T24 | Wachttijd | `delay = 1` en `delay = 518_400` | `delay = 0` en `delay = 518_401` → 3910; `delay = 0` met 21 ontvangers → 3910 (niet 3911) | U |
 | T25 | Startlijst | Lege lijst; 20 unieke ontvangers; `(X, None)` en `(X, Some(5))` samen | Dubbele `(X, None)` → 3912; lege lijst: `transfer` naar elk adres → 3906; 21 ontvangers met een dubbele → 3911 (niet 3912); een element dat geen `Recipient` is → 3904 | U |
-| T26 | Startlijst meteen actief | `transfer` naar startontvanger op de install-ledger | — (falende kant gedekt door T02) | U |
+| T26 | Startlijst meteen actief | `transfer` naar startontvanger op de install-ledger | - (falende kant gedekt door T02) | U |
 | T27 | Auth bij install | Install met auth van `A` | Install zonder auth van `A` → authfout | U |
 
 ### 6.4 Beheer
@@ -404,8 +404,8 @@ Elke regel krijgt minstens één test die moet **slagen** en één die moet **fa
 | T29 | Opnieuw toevoegen | Na `remove` (van een actieve of wachtende ontvanger): opnieuw toevoegen, nieuwe wachttijd vanaf nu | Transfer vóór de nieuwe `active_from` → 3907 | U |
 | T30 | Ruimte na verwijderen | Lijst vol (20), `remove`, dan `add` slaagt | Lijst vol, `add` → 3911; lijst vol, `add` van een ontvanger die er al op staat → 3908 (niet 3911) | U |
 | T31 | Verwijderen in beide toestanden | `remove_recipient` op actieve `X` (event `previous_status = Active`) en op wachtende `Y` (event `previous_status = Pending(active_from)`); daarna transfer naar `X` en `Y` → 3906 | Onbekend → 3909; twee keer dezelfde verwijderen → tweede keer 3909; zonder auth → authfout | U |
-| T32 | Verwijderen rond `active_from` | Op ledger `active_from - 1`: remove slaagt, `previous_status = Pending(active_from)`. Op ledger `active_from` zelf: remove slaagt, `previous_status = Active`. Daarna in beide gevallen transfer → 3906 | — (geen toestandsfout mogelijk behalve 3909, gedekt door T31) | U |
-| T33 | Beheer zonder install | — | `add_recipient`, `remove_recipient` op niet-geïnstalleerde `(A, R)` → 3900; `add_recipient` zonder auth en zonder install → authfout (niet 3900) | U |
+| T32 | Verwijderen rond `active_from` | Op ledger `active_from - 1`: remove slaagt, `previous_status = Pending(active_from)`. Op ledger `active_from` zelf: remove slaagt, `previous_status = Active`. Daarna in beide gevallen transfer → 3906 | - (geen toestandsfout mogelijk behalve 3909, gedekt door T31) | U |
+| T33 | Beheer zonder install | - | `add_recipient`, `remove_recipient` op niet-geïnstalleerde `(A, R)` → 3900; `add_recipient` zonder auth en zonder install → authfout (niet 3900) | U |
 | T34 | Overflow | `add_recipient` bij normale `sequence` | `delay = 518_400`, `add_recipient` op `sequence = u32::MAX - 10_000` (`sequence + delay` loopt over) → 3913. De testhost heeft daarvoor een verlaagde `max_entry_ttl` nodig (NOTES §12.8) | U |
 
 ### 6.5 Leesfuncties, events en TTL
@@ -415,8 +415,8 @@ Elke regel krijgt minstens één test die moet **slagen** en één die moet **fa
 | T35 | Status over tijd | `get_recipient_status`: `NotListed` → `Pending(n)` → `Active` (op ledger `n`); `get_recipients` en `get_delay_ledgers` kloppen | Leesfuncties op niet-geïnstalleerde `(A, R)` → 3900 | U |
 | T36 | Events | install, uninstall, add en remove geven elk precies hun event, met de juiste topics en data (bij remove inclusief `previous_status`) | `enforce` geeft geen eigen event; een falende call geeft geen event | U |
 | T37 | TTL | Na een **geslaagde** `enforce`, na elke geslaagde beheercall en na elke leesfunctie (`get_recipients`, `get_recipient_status`, `get_delay_ledgers`) is de TTL ≥ `TTL_THRESHOLD`. Een mislukte call wordt volledig teruggedraaid, dus daar wordt de TTL niet gecontroleerd. Entry verlopen (ledger voorbij de TTL zonder gebruik): de lijst leest met de oude inhoud, `transfer` naar `X` slaagt, `get_delay_ledgers` klopt | Entry verlopen: nooit `NotInstalled` en nooit een lege lijst; `transfer` naar `Y` (niet op lijst) → 3906 | U |
-| T47 | TTL van instance en code | Na een geslaagde `install`, `add_recipient`, `remove_recipient`, leesfunctie en `enforce` (met de ledger zo ver vooruit dat de TTL onder `TTL_THRESHOLD` lag) zijn de TTL's van instance en code ≥ `TTL_THRESHOLD`. Op precies `TTL_THRESHOLD` wordt ook verlengd; één ledger erboven niet. Boven de drempel verandert er niets, en `uninstall` verlengt nooit. De `enforce` die verlengt, geeft geen event en telt drie rent-bumps (entry, instance, code) | — (een mislukte call wordt teruggedraaid, zoals bij T37) | U |
-| T38 | Uninstall laat anderen ongemoeid | Na uninstall van `(A, R1)` werken `(A, R2)` en `(B, R1)` gewoon | — (falende kant gedekt door T12) | U |
+| T47 | TTL van instance en code | Na een geslaagde `install`, `add_recipient`, `remove_recipient`, leesfunctie en `enforce` (met de ledger zo ver vooruit dat de TTL onder `TTL_THRESHOLD` lag) zijn de TTL's van instance en code ≥ `TTL_THRESHOLD`. Op precies `TTL_THRESHOLD` wordt ook verlengd; één ledger erboven niet. Boven de drempel verandert er niets, en `uninstall` verlengt nooit. De `enforce` die verlengt, geeft geen event en telt drie rent-bumps (entry, instance, code) | - (een mislukte call wordt teruggedraaid, zoals bij T37) | U |
+| T38 | Uninstall laat anderen ongemoeid | Na uninstall van `(A, R1)` werken `(A, R2)` en `(B, R1)` gewoon | - (falende kant gedekt door T12) | U |
 
 **Over T37.** De SDK-28-testhost archiveert niet. Na de TTL leest een contract de oude waarde (probe van 2026-11-29, NOTES §11 B11). Dat lijkt op het netwerk na automatisch herstel. Het netwerkgeval zonder restore-lijst (`INVOKE_HOST_FUNCTION_ENTRY_ARCHIVED`, §4) is niet als unittest te dekken; dat hoort bij een testnet-test.
 
@@ -427,7 +427,7 @@ Elke regel krijgt minstens één test die moet **slagen** en één die moet **fa
 | T39 | Meerdere contexts in één auth-entry | Twee transfers naar actieve `X` in één entry | `[transfer X, transfer Y]` met `Y` niet op de lijst → hele auth geweigerd; `[transfer X, call op ander contract]` → hele auth geweigerd | I |
 | T40 | Rule verlopen (`valid_until`) | Transfer op ledger `valid_until` | Transfer op `valid_until + 1` → `UnvalidatedContext` van de account | I |
 | T42 | Misconfiguratie: agentsleutel in een rule op recipient-guard (integrator-eis 1) | Karakterisering. Rule `M = CallContract(<recipient-guard>)` met de agentsleutel: agent tekent `add_recipient(A, R, X)` met `[M]` → slaagt, `X` wachtend. Agent tekent `uninstall(R)` en daarna `install(R, [Y])` met `[M]` → slaagt, `Y` meteen actief, transfer naar `Y` slaagt | Zelfde stappen zonder rule `M` → 3002 | I |
-| T43 | Uninstall is herstelbaar | Eigenaar roept `uninstall` direct op recipient-guard aan; daarna slagen `remove_policy` en `remove_context_rule` op de account toch (`try_uninstall` vangt `NotInstalled` op) en gaat `PolicyRemoved` uit zonder `RecipientGuardUninstalled` | — (falende kant gedekt door T12) | I |
+| T43 | Uninstall is herstelbaar | Eigenaar roept `uninstall` direct op recipient-guard aan; daarna slagen `remove_policy` en `remove_context_rule` op de account toch (`try_uninstall` vangt `NotInstalled` op) en gaat `PolicyRemoved` uit zonder `RecipientGuardUninstalled` | - (falende kant gedekt door T12) | I |
 | T44 | Na `remove_policy` (integrator-eis 6) | Karakterisering. Na `remove_policy(recipient-guard)` op de agent-rule: agent betaalt naar `Y` (niet op de oude lijst) en doet `approve` → beide slagen | Vóór `remove_policy`: transfer naar `Y` → 3906, `approve` → 3904 | I |
 | T45 | Rule-ID's worden niet hergebruikt | Na `remove_context_rule(R1)` krijgt een nieuwe rule een ID ≠ `R1` | `enforce` en leesfuncties op het nieuwe ID vóór install → 3900 | I |
 | T41 | Samen met `spending_limit` op dezelfde rule | `add_recipient` en `remove_recipient` laten de history van `spending_limit` ongemoeid; transfer onder de limiet naar actieve ontvanger slaagt | Transfer boven de limiet naar actieve ontvanger → `SpendingLimitExceeded` (3221); transfer onder de limiet naar `Y` (niet op lijst) → 3906 | I |
@@ -439,7 +439,7 @@ Elke regel krijgt minstens één test die moet **slagen** en één die moet **fa
 
 1. **Muxed contract-adressen (CAP-84) onder SDK 28.** Testnet draait protocol 30. Volgens de SDK-28-doc bestaan muxed contract-adressen niet. Werkt `MuxedAddress::try_from_val` + `.address()` / `.id()` op een `W…`-ontvanger? **Beantwoord (2026-11-30, testnet): ja, het werkt onder SDK 28.** De SAC accepteert een muxed contract-adres als `to`, en `to` komt in de `enforce`-context binnen als `ScAddress` type 5 (`muxedContract`). Met lijstregel `(C, Some(7))`: betaling naar `W…`(C, 7) geslaagd ([tx 4dd9eae2…](https://stellar.expert/explorer/testnet/tx/4dd9eae204bf696154d5f7f03b9436618a313c32558db24b491a466c3c4d3275)); naar `W…`(C, 8) en naar `C` zonder id → 3906 (enforce-simulatie). Details: NOTES §12.10 punt 4.
 2. **Integratie-harness.** Zelf gebouwd voor T07, T08, T39-T46 en de I-kant van T01-T05. Overstappen op de `testutils` uit OZ#998 zodra die in een release zit. Aanpak (NOTES §12.5):
-   - Testmodule `src/test/integration/` met eigen kleine testcontracten: een testaccount (`__check_auth` → `do_check_auth`, plus `impl SmartAccount`), een ed25519-verifier en een wrapper om `spending_limit`. Gebouwd naar het patroon van `@v0.8.0:packages/accounts/src/smart_account/test/auth_entries.rs:35-103` en `examples/multisig-smart-account/spending-limit-policy`. De OZ-voorbeelden zijn alleen `cdylib`, dus niet bruikbaar als dependency.
+   - Testmodule `src/test/integration/` met eigen kleine testcontracten: een testaccount (`__check_auth` → `do_check_auth`, plus `impl SmartAccount`), een ed25519-verifier en wrappers om `simple_threshold` en `spending_limit`. Gebouwd naar het patroon van `@v0.8.0:packages/accounts/src/smart_account/test/auth_entries.rs:35-103` en `examples/multisig-smart-account/spending-limit-policy`. De OZ-voorbeelden zijn alleen `cdylib`, dus niet bruikbaar als dependency.
    - Dev-dependency `ed25519-dalek = "2"` (staat al in Cargo.lock via de testutils van soroban-sdk). Vaste sleutels voor eigenaar en agent.
    - SAC via `env.register_stellar_asset_contract_v2`. Rules via `env.as_contract(&account, || add_context_rule(...))`.
    - Signeren over de digest `AuthDigestPreimage { account, signature_payload, context_rule_ids }`, niet over de ruwe payload.

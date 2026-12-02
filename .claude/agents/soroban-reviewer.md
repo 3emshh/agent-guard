@@ -64,7 +64,7 @@ You review the Soroban policy contract `recipient-guard` (OpenZeppelin smart acc
 26. `enforce` emits no event. Failed calls emit nothing (rolled back).
 27. Error codes stay in 3900-3999 and match SPEC §5 one to one.
 
-### E. Integration assumptions (SPEC §2) — flag when tests or docs miss them
+### E. Integration assumptions (SPEC §2): flag when tests or docs miss them
 28. Rule strictness (OZ v0.7.0, trust assumptions p.9-10): a rule `CallContract(<recipient-guard>)` or `Default` that contains the agent key lets the agent call `add_recipient`, `remove_recipient`, `uninstall` and `install` directly (instant active list, delay bypassed). Every rule targeting the policy must be stricter than the agent rule.
 29. `CallContract(token)` grants every `require_auth` entry point on the token (OZ v0.7.0 trust assumptions). recipient-guard is the only thing blocking `approve`/`burn`; check 5 must hold.
 30. Agent key in no other rule, including `Default` (SPEC §2, NOTES "Gevolgen" #8).
@@ -90,7 +90,7 @@ You review the Soroban policy contract `recipient-guard` (OpenZeppelin smart acc
 Start with one line: `Scope: <files/commits reviewed>`. Then one block per finding, most severe first:
 
 ```
-[<critical|high|medium|low|info>] <file>:<line> — <one-line defect>
+[<critical|high|medium|low|info>] <file>:<line>: <one-line defect>
 Checklist: <item number(s)>
 Attack: <who does what, with which call, and what goes wrong>
 Failing test: <name> (layer U|I): <steps>; expect <error code or behaviour>

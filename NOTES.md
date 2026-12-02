@@ -7,7 +7,7 @@ Onderzoek van 2026-11-29, gedaan voordat we aan `recipient-guard` bouwen. Hier s
 - Referentie-clone: een lokale clone van OpenZeppelin/stellar-contracts (buiten deze repo).
 - **`@v0.8.0:pad:regel`** betekent: bestand in de clone op tag `v0.8.0`, commit `ddc327eb92d63709436da3a8455f641c2d5476c5` (2026-10-20, "Release prep v0.8.0 (#950)"). De clone staat op deze tag uitgecheckt.
 - **`@main:pad`** betekent: `origin/main` op commit `555ecf2dcc498985301dee0a0c7cb03e0a5b8a6e` (2026-11-27, "Smart Accounts: add social recovery policy (#993)").
-- **`sdk29:pad:regel`** betekent: `~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/soroban-sdk-29.0.1/src/`, de SDK-broncode die onze build al gebruikt.
+- **`sdk29:pad:regel`** betekent: `~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/soroban-sdk-29.0.1/src/`, de SDK-broncode die onze build op 2026-11-29 gebruikte. Bijgewerkt: de build gebruikt nu 28.0.0; `muxed_address.rs` is daarin identiek (zie "Beslissingen").
 - GitHub-items staan als `OZ#nnn` = `https://github.com/OpenZeppelin/stellar-contracts/issues/nnn` (of `/pull/nnn`).
 
 ---
@@ -152,7 +152,7 @@ Bron: `@v0.8.0:packages/accounts/src/smart_account/storage.rs` (st) en `.../smar
 - r.170-190: policies krijgen geen melding als signers van hun rule veranderen.
 - r.170-190: wie de laatste admin-rule verliest, zit permanent op slot.
 - r.464-471: meerdere rules voor dezelfde context kunnen naast elkaar bestaan. "Remove outdated permissive rules".
-- r.309-322: het voorbeeld voor AI-agents noemt een `whitelist_policy` en een `balance_policy`. **Die bestaan niet als code in de repo.** Het is alleen een illustratie (zie §8).
+- r.309-322: het voorbeeld voor AI-agents noemt een `whitelist_policy` en een `balance_policy`. **Die bestaan niet als code in de repo.** Het is alleen een illustratie (zie §10).
 
 ---
 
@@ -864,7 +864,7 @@ Alleen testnet. Facilitator: de echte code van `@x402/stellar` 2.31.0, in hetzel
 **Opzet**
 - Nieuwe rule 2 `agent-x402`: `CallContract(XLM-SAC)`, signer `External(verifier, agent2)` (pubkey `5da00dc1…bc24`), alleen recipient-guard (`delay 30`, lijst `[X]`), geïnstalleerd via `add_context_rule`. Klopt met SPEC §2: met één signer is `simple_threshold` niet nodig, en `agent2` zit alleen in deze rule. Rule 1 bleef ongewijzigd, voor de vergelijking.
 - Facilitator: sleutel `facilitator` (`GBUCEJJT…SL7A`, friendbot) in de CLI-keystore, `createEd25519Signer(secret, "stellar:testnet")`.
-- `maxTransactionFeeStroops = 300000`: boven de duurste gemeten agentbetaling (227873) en boven de ~290k uit #3764, zodat een rent-piek verify niet vals laat falen. De facilitator kan zo hooguit 0,03 XLM per tx kwijtraken. De standaard is 50000.
+- `maxTransactionFeeStroops = 300000`: boven de opgegeven resource fee van de duurste gemeten agentbetaling (227873) en boven de ~290k uit #3764, zodat een rent-piek verify niet vals laat falen. De facilitator kan zo hooguit 0,03 XLM per tx kwijtraken. De standaard is 50000.
 - `maxTimeoutSeconds 60`, bedrag 10000000 (1 XLM), asset XLM-SAC.
 
 **Transacties**
@@ -1032,7 +1032,7 @@ Gevolg van N-01 (§12.2, punt 1; SPEC §2 "Harde eisen aan de integrator"). reci
 - **Upgraden** pas als OZ een stellar-accounts-versie voor SDK 30 uitbrengt.
 - **Status:**
   - `stellar contract build` en `cargo test` slagen op deze versies.
-  - De crate wordt nog niet gebruikt. Daarom geeft de build de waarschuwing ``unused dependency `stellar-accounts` ``.
+  - De crate wordt nog niet gebruikt. Daarom geeft de build de waarschuwing ``unused dependency `stellar-accounts` ``. Bijgewerkt: `contract.rs` gebruikt de crate nu (`impl Policy for RecipientGuard`).
   - `MuxedAddress` is in SDK 28.0.0 identiek aan 29.0.1 (`diff` van `muxed_address.rs`: geen verschil). De `sdk29:`-verwijzingen in §9 gelden dus ook voor 28.0.0.
 
 ## Gevolgen voor recipient-guard
@@ -1046,15 +1046,15 @@ Gevolg van N-01 (§12.2, punt 1; SPEC §2 "Harde eisen aan de integrator"). reci
    - Waarom: krijgt een rule een policy, dan doet de account géén "alle signers"-check meer (st:358-364). Zonder deze check kan een rule met alleen recipient-guard een betaling naar een goedgekeurde ontvanger autoriseren **zonder handtekening** (OZ#975).
    - De waarschuwing hierover (OZ#998) is niet gemerged en staat niet in 0.8.0. We mogen er dus niet op vertrouwen dat integrators dit weten.
    - Combineren met `simple_threshold` blijft nodig als een rule meer dan één signer moet eisen. Dat vervangt deze check niet.
-   - Er komt een test voor met een lege signer-set.
-6. **Ontvanger uitpakken.** Accepteer alleen `Context::Contract` met `fn_name == "transfer"`. Lees `args.get(1)` met `MuxedAddress::try_from_val` en daarna `.address()`, en vergelijk het `Address` met de allowlist. Faal gesloten bij elke andere vorm. Let op: in spending_limit wordt een andere functie op dezelfde token ook geweigerd (`NotAllowed`), dus `approve` en `transfer_from` zijn dan niet mogelijk.
+   - Er komt een test voor met een lege signer-set. Bijgewerkt: `t08_empty_signers_rejected` (3903).
+6. **Ontvanger uitpakken.** Accepteer alleen `Context::Contract` met `fn_name == "transfer"`. Lees `args.get(1)` met `MuxedAddress::try_from_val` en daarna `.address()`, en vergelijk het `Address` met de allowlist (bijgewerkt: de code zoekt `(address, id)` exact op, SPEC §3.3). Faal gesloten bij elke andere vorm. Let op: in spending_limit wordt een andere functie op dezelfde token ook geweigerd (`NotAllowed`), dus `approve` en `transfer_from` zijn dan niet mogelijk.
 7. **Vastzetten op token.** spending_limit eist een `CallContract`-rule zodat de policy aan één token hangt. Voor recipient-guard ligt hetzelfde voor de hand. Een `Default`-rule zou ook andere contracten bereiken, en die "transfer"-functies kunnen een andere betekenis hebben.
 8. **Rule-keuze ligt bij de caller.** De caller (de agent) kiest zelf welke rule geldt. recipient-guard beschermt alleen als de agent-signer **uitsluitend** in rules met recipient-guard zit. Een signer in `AuthPayload` die niet bij de gekozen rule hoort, geeft `UnauthorizedSigner`. Andere permissieve rules (zoals `Default` zonder policies) moeten de agent-key dus niet bevatten.
 9. **Autorisatie, geen uitvoering.** `enforce` ziet de opgegeven call tijdens `__check_auth`, niet de uitvoering (OZ#908). Voor een stateless allowlist is dat geen probleem. Voor een toekomstige teller of delay wel.
 10. **Foutcodes** in 3900–3999 (gereserveerd voor externe policies, `@v0.8.0:Architecture.md:261-266`).
 11. **Events** klein houden. Niet de volledige `Context` meesturen, want OZ#852 laat zien dat je dan de event-limiet kunt overschrijden. Main gebruikt `EnforcedContext`. Een eigen variant is aan ons.
 12. **Combineren met spending_limit.** Max 5 policies per rule, dus recipient-guard + spending_limit + simple_threshold op één rule past.
-13. **Testen.** v0.8.0 heeft geen `testutils`. De harness uit OZ#998 is nog niet gemerged, dus tests met de echte `__check_auth` moeten we voorlopig zelf opzetten (zie `@v0.8.0:packages/accounts/src/smart_account/test/auth_entries.rs`).
+13. **Testen.** v0.8.0 heeft geen `testutils`. De harness uit OZ#998 is nog niet gemerged, dus tests met de echte `__check_auth` moeten we voorlopig zelf opzetten (zie `@v0.8.0:packages/accounts/src/smart_account/test/auth_entries.rs`). Bijgewerkt: gebouwd in `src/test/integration/` (§12.5, §12.8).
 14. **Client.** smart-account-kit 0.11.0 ondersteunt v0.8.0-wallets (preimage-v1) en custom policy-`installParams` als `xdr.ScVal` (CHANGELOG 0.10.0). Muxed `W…`-ontvangers kunnen al binnenkomen.
 
 ## Open vragen
@@ -1073,7 +1073,7 @@ Gevolg van N-01 (§12.2, punt 1; SPEC §2 "Harde eisen aan de integrator"). reci
 4. Hoe zijn de `args` in een `Context` precies gecodeerd als de caller een muxed `to` meegeeft: komt die als `MuxedAddressObject` in `__check_auth`? Voor een muxed contract-adres: ja, als `ScAddress` type 5 (§12.10 punt 4). Een muxed G-adres (`M…`) is op testnet niet apart getest; in de testhost wel (§12.8 punt 7).
 5. Waarom is OZ#957 gesloten zonder merge? Geen reden te vinden. OZ#908 staat nog open.
 6. Wordt OZ#998 (Security Warning + testutils) gemerged vóór een v0.9.0, en zit het dan in een audit?
-7. Moet recipient-guard ook `transfer_from` en `approve` afvangen of juist toestaan? Bij spending_limit worden die geweigerd.
-8. Moet de allowlist te beheren zijn via een eigen functie (met `smart_account.require_auth()`) of alleen via uninstall/install? OZ heeft geen officieel update-mechanisme voor policy-parameters (wens in OZ#514). spending_limit heeft zijn eigen `set_spending_limit`.
-9. Valt een delay voor nieuwe ontvangers binnen scope? OZ heeft alleen `delay_ledgers` in `social_recovery` (main, niet geaudit) als voorbeeld van dat patroon.
+7. Moet recipient-guard ook `transfer_from` en `approve` afvangen of juist toestaan? Bij spending_limit worden die geweigerd. Beantwoord: geweigerd met 3904 (T04).
+8. Moet de allowlist te beheren zijn via een eigen functie (met `smart_account.require_auth()`) of alleen via uninstall/install? OZ heeft geen officieel update-mechanisme voor policy-parameters (wens in OZ#514). spending_limit heeft zijn eigen `set_spending_limit`. Beantwoord: eigen functies `add_recipient` en `remove_recipient`, met `smart_account.require_auth()`.
+9. Valt een delay voor nieuwe ontvangers binnen scope? OZ heeft alleen `delay_ledgers` in `social_recovery` (main, niet geaudit) als voorbeeld van dat patroon. Beantwoord: ja, `delay_ledgers` (3907 `RecipientPending`).
 10. Wordt de kanttekening bij de audit (OZ#868 niet in git-snapshot `a5bd8cb`, wel genoemd in het rapport) nog relevant? Alleen als we op de digest-code willen leunen.

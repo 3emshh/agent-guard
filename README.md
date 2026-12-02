@@ -1,6 +1,6 @@
 # recipient-guard
 
-**English summary.** A Soroban policy contract for OpenZeppelin smart accounts on Stellar (`stellar-accounts = "=0.8.0"`, `soroban-sdk = "=28.0.0"`). Attached to a `CallContract(token)` context rule, it lets an AI agent call only `transfer` on that token, and only to recipients on the rule's allowlist. A recipient added later becomes payable only after a delay (`delay_ledgers`); removals take effect immediately. Status: in development, testnet only, not audited. Built with AI assistance (Claude Code); see CLAUDE.md for the workflow. The rest of the documentation (this README, SPEC.md, NOTES.md) is in Dutch; THREAT-MODEL.md and AUDIT-FINDINGS-MAP.md are in English. License: MIT.
+**English summary.** A Soroban policy contract for OpenZeppelin smart accounts on Stellar (`stellar-accounts = "=0.8.0"`, `soroban-sdk = "=28.0.0"`). Attached to a `CallContract(token)` context rule, it lets an AI agent call only `transfer` on that token, and only to recipients on the rule's allowlist. A recipient added later becomes payable only after a delay (`delay_ledgers`); removals take effect immediately. Status: in development, testnet only, not audited. Built with AI assistance (Claude Code); see CLAUDE.md for the workflow. The rest of the documentation (this README, SPEC.md, NOTES.md) is in Dutch; THREAT-MODEL.md, AUDIT-FINDINGS-MAP.md, AGENTS.md and the READMEs in scripts/testnet/ and tools/guard-check/ are in English. License: MIT.
 
 ---
 
@@ -19,7 +19,7 @@ Het volledige gedrag, de foutcodes en de testlijst staan in [SPEC.md](SPEC.md).
 
 **In ontwikkeling. Niet geaudit. Niet gebruiken op mainnet of met echte fondsen, alleen op testnet.**
 
-De logica is geschreven en `cargo test` slaagt: 166 tests, waarvan 136 unittests (laag U) en 30 integratietests met een echte OpenZeppelin smart account (laag I, `contracts/recipient-guard/src/test/integration/`). Daarnaast is het contract op testnet getest met een echte smart account (NOTES.md §12.10-§12.12).
+De logica is geschreven en `cargo test` slaagt: 166 tests, waarvan 136 unittests (laag U) en 30 integratietests met een echte OpenZeppelin smart account (laag I, `contracts/recipient-guard/src/test/integration/`). Het contract is ook op testnet getest met een echte smart account (NOTES.md §12.10-§12.12).
 
 ## Harde eisen aan de integrator
 

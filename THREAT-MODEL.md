@@ -1,9 +1,9 @@
 # Threat model: recipient-guard
 
-Internal threat model — not an external audit.
+Internal threat model, not an external audit.
 
 - **Template:** SDF "STRIDE Threat Model Template" and "Threat Modeling How-To Guide" (developers.stellar.org, security-docs/threat-modeling).
-- **Scope:** recipient-guard v0.1 at commit `97ada90`, built on `stellar-accounts = "=0.8.0"` and `soroban-sdk = "=28.0.0"`. Testnet only. No real funds.
+- **Scope:** recipient-guard v0.1 at commit `97ada90`, updated for the TTL fix in `d169063`, built on `stellar-accounts = "=0.8.0"` and `soroban-sdk = "=28.0.0"`. Testnet only. No real funds.
 - **Notation:**
   - `src/` = `contracts/recipient-guard/src/`.
   - Test names are Rust test functions in `src/test/` (layer U) and `src/test/integration/` (layer I, with a real OZ smart account).
@@ -214,7 +214,7 @@ Status per treatment:
 | **DoS.1.R.5** - guard-check warns about a low instance or code TTL of recipient-guard. | OPEN | Open item 13. |
 | **DoS.2.R.1** - Integrators extend the TTL of a new rule's `ContextRuleData(id)` and `SignerData(id)` right after `add_context_rule`. | MITIGATED | NOTES §12.11 (tip, measured 444000 → 16970 stroops). `scripts/testnet/README.md`, "x402". |
 | **DoS.2.R.2** - guard-check warns when fewer than 501 120 ledgers are left on rule entries and on recipient-guard's `AccountContext` entry. | MITIGATED | `tools/guard-check/check.mjs` `LOW_TTL`. Test "INFO: low TTL on the account's rule entries and on the recipient-guard entry". |
-| **DoS.2.R.3** - Measure the fee of a payment in which recipient-guard's own entry is extended (entry below `TTL_THRESHOLD`), and compare it with the facilitator's ceiling. | OPEN | NOTES §12.11 "Open": not measured. |
+| **DoS.2.R.3** - Measure the fee of a payment in which recipient-guard's own entry is extended (entry below `TTL_THRESHOLD`), and compare it with the facilitator's ceiling. | OPEN | NOTES §12.13 measured 93073 stroops paid, of which 82383 rent for three entries together, below the 300 000 ceiling; recipient-guard's own share is not measured separately. |
 | **DoS.3.R.1** - `MAX_RECIPIENTS = 20` is enforced at install (length before the duplicate loop) and in `add_recipient`. One bounded entry per `(account, rule)`. | MITIGATED | `src/contract.rs` `install`, `add_recipient`. Tests `t15_add_beyond_max_rejected`, `t15_start_list_beyond_max_rejected`, `t25_length_checked_before_duplicates`, `t30_add_when_full_rejected`. SPEC §3.2, §4. |
 | **DoS.3.R.2** - `uninstall` is bounded: one `has`, one `remove`, no loop, no external call. So `try_uninstall` can never block `remove_policy` or `remove_context_rule`. | MITIGATED | `src/contract.rs` `uninstall`. Layer I: `t43_uninstall_is_recoverable`, `t43_remove_context_rule_after_direct_uninstall`. N-03. |
 | **DoS.3.R.3** - A full list blocks new additions (3911) until the owner removes an entry. | ACCEPTED RISK | Design choice for bounded storage (SPEC §3.2). `t30_add_after_remove_when_full_allowed` shows the recovery. |
@@ -265,7 +265,7 @@ Yes, a few that are not, or not explicitly, in SPEC:
 - **Repudiate.2.** Probing by a compromised agent through simulation is invisible to the owner. That was implicit in "monitoring is out of scope", but never written down.
 - **N-01 for `CallContract(account)`.** The task text said this case allows a reinstall on recipient-guard. Directly it does not: the rule does not match contexts on recipient-guard. The agent gets there indirectly through the account's own management functions. SPEC §2 req. 1 and 2 already say this correctly.
 
-Documentation that does not match the repo (left unchanged, as asked):
+Documentation that did not match the repo when this model was written (all four have since been updated):
 
 - README.md "Status" says the layer-I integration tests do not exist yet. They do (`src/test/integration/`, SPEC §6, §7.2).
 - SPEC §1 still lists the control tool as an out-of-scope idea for v0.4. It now exists in `tools/guard-check/`.
@@ -276,8 +276,8 @@ Documentation that does not match the repo (left unchanged, as asked):
 
 - **Contract issues (E2):** every one has code plus a test, or is fail-closed. cargo-mutants found no surviving mutants.
 - **Residual risk:** sits almost entirely in the account configuration (Elevation.1, 3, 4, Spoof.2, Tamper.2), which recipient-guard cannot see. Those are accepted as SPEC §2 hard requirements. guard-check now checks them from outside, but it is advisory and does not watch events.
-- **Network-level behavior:** archival without a restore list, rent of recipient-guard's own TTL extension, and muxed G on testnet are OPEN.
-- **Property and fuzz testing** is missing; the example tests are extensive but not exhaustive.
+- **Network-level behavior:** archival without a restore list, rent of recipient-guard's own TTL extension, and muxed G on testnet are OPEN. NOTES §12.13 measured that rent only together with the OZ entries.
+- **Property and fuzz testing** is missing; the tests are all example-based.
 
 **Have additional issues been found after the threat model?**
 
@@ -316,7 +316,7 @@ Every OPEN treatment that needs a new test, property test or fuzz target. These 
 5. **Tamper.4.R.3** (property test): random sequences of install, add, remove and uninstall on `(A, R)` never change the entry or the getter results of any other `(A', R')`.
 6. **Tamper.5.R.2** (fuzz target): `enforce` with an arbitrary `Context` and `args`, and `install` with an arbitrary `Vec<Val>` start list, always end in success or a `RecipientGuardError` (3900-3914), never in a host trap.
 7. **DoS.1.R.2** (testnet): with an archived recipient-guard entry, a transaction without a restore list fails with `ENTRY_ARCHIVED` and moves no funds. A simulated transaction restores the old list (listed passes, unlisted gives 3906).
-8. **DoS.2.R.3** (testnet measurement): a payment whose recipient-guard entry is below `TTL_THRESHOLD` extends it to `TTL_EXTEND_TO`. The resulting fee is recorded and compared with the facilitator ceiling (300 000 stroops in `sa.mjs`).
+8. **DoS.2.R.3** (testnet measurement): a payment whose recipient-guard entry is below `TTL_THRESHOLD` extends it to `TTL_EXTEND_TO`. The resulting fee is recorded and compared with the facilitator ceiling (300 000 stroops in `sa.mjs`). Measured on 2026-12-02 together with the OZ entries: 93073 stroops paid, 82383 of it rent (NOTES §12.13); recipient-guard's own share is not measured separately.
 9. **Elevation.1.R.4** (layer I): with the agent key in a `CallContract(account)` rule, the agent can `remove_policy(recipient-guard)` and then pay an unlisted address. Without that rule, both fail (3002/3016).
 10. **Elevation.2.R.4** (property test): `enforce` agrees with a reference model of SPEC §3.4. It succeeds iff all 13 conditions hold, and otherwise returns the code of the first failing check in SPEC order.
 11. **Elevation.7.R.2** (property test): after any sequence of add, remove and ledger advances:

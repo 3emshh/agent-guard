@@ -1,4 +1,4 @@
-//! Getters, events, TTL and isolation: T35-T38.
+//! Getters, events, TTL and isolation: T35-T38, T47.
 
 use soroban_sdk::{
     testutils::storage::Persistent as _, testutils::Deployer as _, testutils::Events as _, Address,

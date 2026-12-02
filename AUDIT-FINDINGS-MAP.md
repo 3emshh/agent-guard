@@ -1,13 +1,13 @@
 # Audit findings map: recipient-guard
 
-Internal review — not an external audit.
+Internal review, not an external audit.
 
-**Purpose.** This document checks findings from published Soroban audits against recipient-guard v0.1 (commit `73a4527`, `stellar-accounts = "=0.8.0"`, `soroban-sdk = "=28.0.0"`, testnet only). For every finding class it asks:
+**Purpose.** This document checks findings from published Soroban audits against recipient-guard v0.1 (commit `73a4527`, updated for the TTL fix in `d169063`, `stellar-accounts = "=0.8.0"`, `soroban-sdk = "=28.0.0"`, testnet only). For every finding class it asks:
 
 - does this kind of bug exist in our contract, or in the setup around it?
 - if so, where is the evidence that we handle it?
 
-It builds on [THREAT-MODEL.md](THREAT-MODEL.md) (IDs such as `Spoof.1`, open items 1-11) and on SPEC §2.
+It builds on [THREAT-MODEL.md](THREAT-MODEL.md) (IDs such as `Spoof.1`, open items 1-13) and on SPEC §2.
 
 **How to read it:**
 
@@ -234,7 +234,7 @@ These findings are not mapped: DeFi math, token, NFT, RWA, vault, governance, or
 
 ## New open items
 
-These are OPEN rows that are not already in THREAT-MODEL.md's list (items 1-11). Numbering continues from 12. Not written yet.
+These are OPEN rows that were not in THREAT-MODEL.md's list (items 1-11) when this map was written. Numbering continues from 12. Items 12 and 13 have since been added to THREAT-MODEL.md; item 14 is only here. Not written yet.
 
 12. **Instance and code TTL on testnet (rows 15, 51, 57, 68, 91).** The contract side is fixed: every successful call now extends the instance and WASM code (`src/contract.rs` `extend_ttl`, SPEC §4, T47). What remains needs the network. Before the fix the guard instance on testnet had about 120 000 ledgers left; I saw this in a read-only footprint dump on 2026-11-30 during the x402 work, and it is not recorded in NOTES.
     - (a) Fresh deployment of the fixed contract. Invariant to test: after the first `install` the instance and code TTL are ≥ `TTL_THRESHOLD`; a payment that crosses the threshold extends both, and its fee stays below the facilitator ceiling.

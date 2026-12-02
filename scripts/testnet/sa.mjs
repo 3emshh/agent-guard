@@ -28,7 +28,7 @@ if (Networks.TESTNET !== PASSPHRASE) throw new Error("not the testnet passphrase
 const EXPLORER = "https://stellar.expert/explorer/testnet/tx/";
 const ADMIN_RULE = 0; // Default rule created by the account constructor
 const X402_NETWORK = "stellar:testnet";
-// Testnet ceiling: above the dearest measured agent payment (227873 stroops, NOTES §12.11). Default is 50000.
+// Testnet ceiling: above the resource fee of the dearest measured agent payment (227873 stroops, NOTES §12.11). Default is 50000.
 const X402_MAX_FEE_STROOPS = 300_000;
 
 const server = new rpc.Server(RPC_URL);
