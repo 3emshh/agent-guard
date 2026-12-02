@@ -898,9 +898,9 @@ Alleen testnet. Facilitator: de echte code van `@x402/stellar` 2.31.0, in hetzel
 
 **Open**
 - De HTTP-laag (x402 resource server, paywall, `x402Facilitator`-registratie) is niet getest. Alleen `ExactStellarScheme.verify` en `settle` direct.
-- `@x402/stellar` 2.32.0 (20-11-2026, gebouwd op SDK 17.4) is niet getest.
+- `@x402/stellar` 2.32.0 (20-11-2026, gebouwd op SDK 17.4) is niet getest. Bijgewerkt: getest als build van x402 PR #3860, zie §12.13.
 - `spending_limit` zelf is niet gedeployd; #3764 is alleen via hetzelfde mechanisme gereproduceerd.
-- De rent-piek die recipient-guard zelf veroorzaakt als zijn entry onder `TTL_THRESHOLD` zakt, is niet gemeten.
+- De rent-piek die recipient-guard zelf veroorzaakt als zijn entry onder `TTL_THRESHOLD` zakt, is niet gemeten. Bijgewerkt: samen met de OZ-entries gemeten in §12.13.
 
 ### 12.12 guard-check op testnet (2026-11-30)
 
@@ -919,6 +919,69 @@ Controle-tool uit "Ideeën" (v0.4), gebouwd in [tools/guard-check/](tools/guard-
 **Open**
 - Policy-herkenning gaat op functienaam. `get_threshold` is gezien in de gedeployde simple_threshold. Voor weighted_threshold en spending_limit zijn alleen de bibliotheekfuncties nagekeken, niet de OZ-voorbeeldcontracten.
 - Niet te controleren zonder events of indexer: een wees-entry (`PolicyRemoved` zonder `RecipientGuardUninstalled`, N-16).
+
+### 12.13 x402 PR #3860 op testnet, fee-meting en TTL-verlenging (2026-12-02)
+
+Alleen testnet. Doel: x402-foundation/x402#3860 ("let a contract account sign its own auth entries") testen met de account uit §12.10, via rule 2 uit §12.11.
+
+**Resultaat**
+- **De PR werkt voor een OZ v0.8.0 smart account.** De standaard-client `ExactStellarScheme` (client) tekent via de nieuwe `ClientStellarSigner.authorizeEntry` met ons `AuthPayload`. verify en settle slagen. Dit lost de bevinding uit §12.11 op ("de standaard-x402-client kan niet tekenen voor een OZ smart account"), en ook x402#4453.
+- **Fee bij TTL-verlenging (open punt 8, DoS.2.R.3):** 93073 stroops betaald, waarvan 82383 rent. Plafond 300000. Geen `fee_exceeds_maximum`.
+
+**Opzet**
+- Build: GitHub-merge-ref `refs/pull/3860/merge` = `fe63ef4` (PR-head `30c91d1` op main `a7ed5d4`). PR-head zelf staat op 2.28.0 en SDK 16, 341 commits achter main; daarom de merge-ref.
+- Gebouwd in `C:\Users\beldi\Desktop\Belvi\APPS\_contrib\x402` met pnpm 11.1.1: `pnpm install --frozen-lockfile --filter "@x402/stellar..."`, `pnpm --filter "@x402/stellar..." build`, `pnpm pack`. Tarball `x402-stellar-2.32.0.tgz`, sha256 `a290d1ccaae8292b15bca1e6c5697312a56fd760e81c110df9b0bdfdb85fbd36`, afhankelijk van `@stellar/stellar-sdk ^17.4.0` en `@x402/core ~2.32.0`.
+- In `scripts/testnet` met `npm install --no-save <tarball>`. `npm ls`: één `@stellar/stellar-sdk@17.4.0` (deduped). Met 2.31.0 zijn het er twee (genest 16.4.1). Na de test `npm ci`: terug naar 2.31.0, `package.json` en lockfile ongewijzigd.
+- `sa.mjs` (branch `x402-pr-3860`, commit `c38d36b`, niet op master): `payX402` gebruikt de client van `@x402/stellar/exact/client` met signer `{ address: account, signAuthEntry: stub die gooit, authorizeEntry: authorizeEntry(entry, authPayloadSigner(kp, ruleId), exp, pp, account) }`. De eigen kopie van `createPaymentPayload` (`AssembledTransaction.build`, maxLedger, `signAuthEntries`) is weg. Werkt pas met een release die #3860 bevat.
+- Unittests van de build: `pnpm --filter @x402/stellar test` 10 bestanden, 189 tests geslaagd, waaronder de twee nieuwe ("forwards a signer's authorizeEntry", "omits authorizeEntry entirely").
+
+**Runs** (`node sa.mjs x402 2 <to> 10000000`, X = `GC44…O7JR`, Y = `deployer` `GAIM…FO22`, niet op de lijst)
+
+| Run | Code | Pakket | Naar | Resultaat |
+|---|---|---|---|---|
+| R0 | master | 2.31.0 | X | verify `isValid: true`, `minResourceFee 110023`, alleen SAC-`transfer` |
+| R1 | branch | 2.31.0 | X | `Error: signAuthEntry called: authorizeEntry override was not forwarded` (SDK-standaardpad `base/auth.js`) |
+| R2 | branch | PR-build | X | verify `isValid: true`, `minResourceFee 110088`, alleen SAC-`transfer` |
+| R3 | branch | PR-build | Y | client gooit `SimulationFailedError: … HostError: Error(Auth, InvalidAction)` in de simulatie na het tekenen; geen verify |
+| R3-controle | master | 2.31.0 | Y | diagnostic recipient-guard en account `Error(Contract, #3906)`, verify `invalid_exact_stellar_payload_simulation_failed` |
+| R4 | branch | PR-build | X, `--send` | settle `success: true`, zie hieronder |
+
+- R1 laat zien dat 2.31.0 de override negeert: de bug die de PR oplost.
+- R3: met de PR-client faalt een niet-toegestane ontvanger al in de client, vóór de facilitator. De contractcode (3906) is in dat pad niet te zien; de controle met master toont hem.
+
+**R4**
+- tx [`92448ed4…`](https://stellar.expert/explorer/testnet/tx/92448ed49b80c56d5fee67261f404b34ac36668f0fc7d7de42d04cc4cf40ff31), ledger 6029319. Source en fee-betaler: facilitator `GBUC…SL7A`, geen fee bump. Auth: `context_rule_ids: [2]`.
+- Simulatie vóór verzenden: `minResourceFee 110203`, alleen SAC-`transfer`.
+- Fee: opgegeven 110303 (resource fee 110203), betaald 93073 = niet-terugbetaalbaar 10121 + terugbetaalbaar 82852, waarvan rent 82383. On-chain alleen het `transfer`-event.
+- Saldo account 960000000 → 950000000, X 100020000000 → 100030000000.
+
+**Fee-meting (open punt 8, DoS.2.R.3)**
+- Vóór R4 hadden `AccountContext(account, 2)` (recipient-guard), `ContextRuleData(2)` en `SignerData(2)` (OZ-account) ~485400 ledgers over, onder de drempel van 29 dagen (501120). R4 verlengde alle drie tot ledger 6547719 (= 6029319 + 518400).
+- recipient-guard verlengt zijn entry dus zoals bedoeld (`TTL_THRESHOLD` → `TTL_EXTEND_TO`).
+- De rent (82383) is voor de drie entries samen. Het deel van recipient-guard is niet apart te zien. Bij een grotere achterstand (entry dichter bij de minimale TTL) is de rent hoger; zie de 444000 in §12.11.
+- Instance en code van recipient-guard, account, verifier en threshold bleven ongewijzigd: geen van de contracten verlengt zijn eigen instance (de oude guard-build van vóór de fix, en OZ v0.8.0 ook niet).
+
+**TTL-verlenging account, verifier en threshold (optie A)**
+- Reden: alle contracten van 2026-11-30 archiveren binnen 15 ledgers (6116501-6116514, ~2026-12-07 01:16 UTC). Open punt 12(b) moet alleen recipient-guard testen. Daarom zijn account, verifier en threshold (instance en code) verlengd. recipient-guard bewust niet.
+- `stellar contract extend --ledgers-to-extend 241920` (14 dagen), betaald door `deployer`:
+
+| Entry | tx | ledger | fee betaald | nieuwe liveUntil |
+|---|---|---|---|---|
+| account instance | [`4d47f1be…`](https://stellar.expert/explorer/testnet/tx/4d47f1be482d91ddbb0616b9a1b5e656d4fce25992db7bbd337c4cec4b09b92f) | 6029444 | 71028 | 6271364 |
+| account code `223a4d56…` | [`4485f467…`](https://stellar.expert/explorer/testnet/tx/4485f467ea90a867acb948c62e8845db917b00ae06c6f1133deb87882e4a327e) | 6029446 | 66477931 | 6271366 |
+| verifier instance | [`2298f036…`](https://stellar.expert/explorer/testnet/tx/2298f0368abd5048183288fddd4525743150912de123960991f1b5e54820ddf3) | 6029447 | 29906 | 6271367 |
+| verifier code `e52f9ec4…` | [`57e27c64…`](https://stellar.expert/explorer/testnet/tx/57e27c640a78d1b3ec4bd04fd4c252a473075e6dc9162a778a08d3ae34f65b38) | 6029448 | 4147773 | 6271368 |
+| threshold instance | [`8848fb9e…`](https://stellar.expert/explorer/testnet/tx/8848fb9ee2e95708e811653c203bce4ac4721374f089b7aa36624226a52ce17d) | 6029449 | 29906 | 6271369 |
+| threshold code `f0273a45…` | [`fa1a6e70…`](https://stellar.expert/explorer/testnet/tx/fa1a6e70a406414ffe4a055e7c7041bf5eef3700a91ea4e7a8e36221f46e6deb) | 6029450 | 17702564 | 6271370 |
+
+- Totaal 88459108 stroops (8,85 XLM). De simulatie schatte ~10,16 XLM.
+- Controle na verzenden (ledger 6029453): de zes entries staan op 6271364-6271370 (~2026-12-16), boven 6116512. recipient-guard ongewijzigd: instance 6116512, code 6116506.
+- De code-entries kunnen gedeeld zijn met andere contracten op testnet met dezelfde WASM.
+
+**Open**
+- Open punt 12(b): na ledger 6116512 archiveren alleen instance en code van recipient-guard. Dan de archiveringstest doen vóór ~2026-12-16 (6271364).
+- Werkt `AssembledTransaction` (SDK 17.4) met een simulatie die automatisch herstelt? Alleen relevant voor 12(b) via x402.
+- De HTTP-laag van x402 is nog steeds niet getest.
 
 ---
 
