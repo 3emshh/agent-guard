@@ -980,7 +980,7 @@ Alleen testnet. Doel: x402-foundation/x402#3860 ("let a contract account sign it
 
 **Open**
 - Open punt 12(b): na ledger 6116512 archiveren alleen instance en code van recipient-guard. Dan de archiveringstest doen vóór ~2026-12-16 (6271364). Bijgewerkt: gedaan op 2026-12-08, zie §12.14.
-- Werkt `AssembledTransaction` (SDK 17.4) met een simulatie die automatisch herstelt? Alleen relevant voor 12(b) via x402.
+- Werkt `AssembledTransaction` (SDK 17.4) met een simulatie die automatisch herstelt? Alleen relevant voor 12(b) via x402. Bijgewerkt: het `AssembledTransaction`-deel is gedaan op 2026-12-08, zie §12.15. Het x402-deel blijft open.
 - De HTTP-laag van x402 is nog steeds niet getest.
 
 ### 12.14 Archiveringstest 12(b) op testnet (2026-12-08)
@@ -1002,12 +1002,43 @@ Alleen testnet. Doel: open punt 12(b) (THREAT-MODEL.md, open item 12) met het ou
    - tx [`9801661f…`](https://stellar.expert/explorer/testnet/tx/9801661fb8c08e3115a91138dc6d5ba0c7dc8c696293adcf3e8eaab20b1b3b64), ledger 6145147, `FAILED` met `invoke_host_function: entry_archived` (SDK `invokeHostFunctionEntryArchived`, -4). Diagnostic: "trying to access an archived contract data entry" voor de guard-instance.
    - Opgegeven fee 23917595, `fee_charged` 23831.
    - Saldo account 950000000 en X 100030000000 ongewijzigd. `deployer` 98827677642 → 98827653811 (−23831).
-4. **Na de tx (ledger 6145148):** instance en code nog steeds `liveUntilLedgerSeq` 0, `lastModifiedLedgerSeq` ongewijzigd. De test is te herhalen tot account, verifier en threshold archiveren (~6271364).
+4. **Na de tx (ledger 6145148):** instance en code nog steeds `liveUntilLedgerSeq` 0, `lastModifiedLedgerSeq` ongewijzigd. De test is te herhalen tot account, verifier en threshold archiveren (~6271364). Bijgewerkt: de guard is in §12.15 hersteld, zie daar.
 
 **Open**
 - Het x402-pad met `archivedSorobanEntries` (§12.13, open).
-- Niet getest: een echte tx mét restore-lijst. Bewust niet, want daarna is de guard weer actief en is de test niet te herhalen.
+- Niet getest: een echte tx mét restore-lijst. Bewust niet, want daarna is de guard weer actief en is de test niet te herhalen. Bijgewerkt: gedaan via `AssembledTransaction`, zie §12.15.
 - 12(a) (verse deployment van het gefixte contract) blijft open.
+
+### 12.15 AssembledTransaction met gearchiveerde guard (2026-12-08)
+
+Alleen testnet. Doel: het `AssembledTransaction`-deel van de open vraag in §12.13: werkt de JS-SDK met een simulatie die automatisch herstelt? Zelfde guard en opzet als §12.14.
+
+**Resultaat**
+- **Het werkt zonder `restore: true`.** `AssembledTransaction` neemt de restore-lijst uit de simulatie mee, en de verstuurde betaling slaagt en herstelt de guard-instance en -code.
+
+**Opzet**
+- Rule 2 (`agent2`), 0,1 XLM (1000000 stroops) naar X vanaf de account uit §12.10. Fee betaald door `deployer`.
+- `@stellar/stellar-sdk` 17.4.0 uit `scripts/testnet`. De SDK-regels hieronder komen uit de TS-bron in de source maps (`lib/cjs/**/*.js.map`).
+- Script buiten de repo: `contract.Client.from` voor de XLM-SAC, `client.transfer`, `signAuthEntries` met een eigen `authorizeEntry` (zoals `sa.mjs`), dan `simulate()`. Zonder authMode simuleert de RPC in enforce zodra er auth-entries zijn (RPC-docs, simulateTransaction).
+
+**Deel A (alleen simulatie)**
+- `Client.from` laadt een SAC met de ingebouwde `SAC_SPEC` (`src/contract/client.ts:301-306`).
+- `restorePreamble` ontbrak, dus `restore: true` doet niets (`src/contract/assembled_transaction.ts:717` vereist `isSimulationRestore`).
+- Toch bevatten `tx.built` en `tx.simulationData.transactionData` `archived_soroban_entries: [2,4]` = guard-instance en guard-code, verder niets. Dat komt via `assembleTransaction` (`assembled_transaction.ts:747`), dat de volledige `transactionData` overneemt (`src/rpc/transaction.ts:105`).
+- Na deel A nog steeds `liveUntilLedgerSeq` 0 (ledger 6145415).
+
+**Deel B (één keer verstuurd)**
+- Vooraf: TTL 0/0 (ledger 6145472), en `[2,4]` ook in de getekende envelope (`tx.sign()`, daarna `tx.send()`).
+- tx [`440815cd…`](https://stellar.expert/explorer/testnet/tx/440815cd6cfafb8fd62d68c17a8e4aa4fa3126101e4e6fda097778afa60d3fc3), ledger 6145474, `SUCCESS`.
+- Opgegeven resource fee 24063682. `fee_charged` 20924175 = niet-terugbetaalbaar 25318 + terugbetaalbaar 20898757 + inclusion fee 100, waarvan rent 20898288.
+- Saldo account 950000000 → 949000000, X 100030000000 → 100031000000 (+0,1 XLM), `deployer` −20924175.
+- Daarna guard-instance en -code live tot 6266433 (120959 ledgers na 6145474), `lastModifiedLedgerSeq` 6145474.
+
+**Gevolg**
+- 12(b) is opnieuw te doen na ledger 6266433, zolang account, verifier en threshold nog live zijn (tot ~6271364). Afgeleid, niet getest.
+
+**Open**
+- Het x402-pad met `archivedSorobanEntries` (§12.13).
 
 ---
 
