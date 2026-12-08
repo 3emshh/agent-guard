@@ -979,9 +979,35 @@ Alleen testnet. Doel: x402-foundation/x402#3860 ("let a contract account sign it
 - De code-entries kunnen gedeeld zijn met andere contracten op testnet met dezelfde WASM.
 
 **Open**
-- Open punt 12(b): na ledger 6116512 archiveren alleen instance en code van recipient-guard. Dan de archiveringstest doen vóór ~2026-12-16 (6271364).
+- Open punt 12(b): na ledger 6116512 archiveren alleen instance en code van recipient-guard. Dan de archiveringstest doen vóór ~2026-12-16 (6271364). Bijgewerkt: gedaan op 2026-12-08, zie §12.14.
 - Werkt `AssembledTransaction` (SDK 17.4) met een simulatie die automatisch herstelt? Alleen relevant voor 12(b) via x402.
 - De HTTP-laag van x402 is nog steeds niet getest.
+
+### 12.14 Archiveringstest 12(b) op testnet (2026-12-08)
+
+Alleen testnet. Doel: open punt 12(b) (THREAT-MODEL.md, open item 12) met het oude recipient-guard `CCBI…UHP7`, waarvan instance en code gearchiveerd zijn (§12.13).
+
+**Resultaat**
+- **12(b) geslaagd.** Een gesimuleerde betaling naar een ontvanger op de lijst slaagt met auto-restore. Een ontvanger buiten de lijst krijgt 3906. Een transactie zonder restore-lijst faalt met `entry_archived` en er beweegt geen geld behalve de fee.
+
+**Opzet**
+- Rule 2 (`agent2`, alleen recipient-guard, §12.11), 0,1 XLM (1000000 stroops) vanaf de account uit §12.10. Fee betaald door `deployer`.
+- Vooraf (ledger 6145139): guard-instance en code `2cb44075…` met `liveUntilLedgerSeq` 0, `lastModifiedLedgerSeq` 5995553 en 5995547.
+- Script buiten de repo, met de ondertekening uit `sa.mjs` (record → `authorizeEntry` → enforce). Niets hersteld of verlengd; alleen stap 3 is verstuurd.
+
+**Stappen**
+1. **Simulatie naar X slaagt.** Geen `restorePreamble`. `transactionData.ext` = `{"v1":{"archived_soroban_entries":[2,4]}}`: readWrite[2] is de guard-instance, readWrite[4] de guard-code, verder niets. `minResourceFee` 23917474.
+2. **Simulatie naar Y geeft #3906.** Diagnostic events: verifier `verify` → `true`, recipient-guard `Error(Contract, #3906)` in `enforce`, de account geeft die door uit `__check_auth`, en de SAC meldt `Error(Auth, InvalidAction)` ("failed account authentication with error").
+3. **Tx zonder restore-lijst faalt.** Dezelfde geldige betaling naar X, met de footprint uit de simulatie maar `sorobanData.ext` = `v0`.
+   - tx [`9801661f…`](https://stellar.expert/explorer/testnet/tx/9801661fb8c08e3115a91138dc6d5ba0c7dc8c696293adcf3e8eaab20b1b3b64), ledger 6145147, `FAILED` met `invoke_host_function: entry_archived` (SDK `invokeHostFunctionEntryArchived`, -4). Diagnostic: "trying to access an archived contract data entry" voor de guard-instance.
+   - Opgegeven fee 23917595, `fee_charged` 23831.
+   - Saldo account 950000000 en X 100030000000 ongewijzigd. `deployer` 98827677642 → 98827653811 (−23831).
+4. **Na de tx (ledger 6145148):** instance en code nog steeds `liveUntilLedgerSeq` 0, `lastModifiedLedgerSeq` ongewijzigd. De test is te herhalen tot account, verifier en threshold archiveren (~6271364).
+
+**Open**
+- Het x402-pad met `archivedSorobanEntries` (§12.13, open).
+- Niet getest: een echte tx mét restore-lijst. Bewust niet, want daarna is de guard weer actief en is de test niet te herhalen.
+- 12(a) (verse deployment van het gefixte contract) blijft open.
 
 ---
 
